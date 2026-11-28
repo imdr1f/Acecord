@@ -3,24 +3,41 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Chatroom</title>
+    <title>Acecord</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<!-- Login / signup -->
-<main id="auth-screen" class="card">
-    <h1>Chatroom</h1>
-    <div class="tabs">
-        <button id="tab-login" class="active" type="button">Log in</button>
-        <button id="tab-signup" type="button">Sign up</button>
-    </div>
+<!-- Decorative background -->
+<div class="bg">
+    <div class="stripe s1"></div>
+    <div class="stripe s2"></div>
+    <div class="stripe s3"></div>
+    <div class="stripe s4"></div>
+    <div class="circle c1"></div>
+    <div class="circle c2"></div>
+</div>
 
-    <form id="auth-form">
-        <input id="key" placeholder="Access key" autocomplete="off" hidden>
-        <input id="username" placeholder="Username" autocomplete="username" required>
-        <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
-        <button id="auth-submit" type="submit">Log in</button>
+<!-- Login / signup -->
+<main id="auth-screen">
+    <h1 class="logo">Acecord</h1>
+    <form id="auth-form" class="card">
+        <label for="username">Username:</label>
+        <input id="username" autocomplete="username" required>
+
+        <div id="key-wrap" hidden>
+            <label for="key">Access key:</label>
+            <input id="key" autocomplete="off">
+        </div>
+
+        <label for="password">Password:</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+
+        <button id="login-btn" type="submit" class="big">Login</button>
+        <button id="signup-btn" type="button">Create Account</button>
         <p id="auth-msg" class="msg"></p>
     </form>
 </main>
