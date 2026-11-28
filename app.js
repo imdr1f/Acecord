@@ -11,10 +11,13 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
 const db = firebase.firestore();
+const serverTime = () => firebase.firestore.FieldValue.serverTimestamp();
 
 const $ = (id) => document.getElementById(id);
-let me = null;                 // { uid, username, userNumber }
-let stopListening = null;
+let me = null;                 // { uid, username, userNumber, ... }
+
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignore */ } };
 
 // Firebase logs in with email, so the username is turned into a fake email behind the scenes.
 // No email is ever sent. (Keep this domain the same as in the Firestore rules.)
@@ -93,7 +96,7 @@ async function signUp(username, password, key) {
         throw e;
     }
 
-    // Joining: the database rules only allow this if the key is correct.
+    // Joining the app: the database rules only allow this if the key is correct.
     try {
         await db.collection('members').doc(cred.user.uid).set({ key });
     } catch (e) {
@@ -128,7 +131,7 @@ async function createProfile(uid, username) {
     });
 }
 
-// ---------- Chat ----------
+// ---------- Chat: shared bits ----------
 // Grey default profile picture (drawn in code, no file needed)
 const DEFAULT_AVATAR = 'data:image/svg+xml,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
@@ -140,6 +143,23 @@ const DEFAULT_AVATAR = 'data:image/svg+xml,' + encodeURIComponent(
 
 const EMOJIS = '😀 😃 😄 😁 😆 😅 😂 🤣 🥲 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 🤥 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 💩 🤡 👻 👽 🤖 🙈 🙉 🙊 💋 💌 💘 💝 💖 💗 💓 💞 💕 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 💯 💢 💥 💫 💦 💨 🔥 ✨ ⭐ 🌟 🎉 🎊 🎁 🏆 🎮 🎧 🎵 🎶 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 👏 🙌 🙏 💪 👀 🧠 🍕 🍔 🍟 🌮 🍿 🍩 🍪 🍫 ☕ 🍺 🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐸 🐵 🐧 🦄 🌈 ☀️ 🌙 ⚡ ❄️ 💎'.split(' ');
 
+const QUICK_REACTIONS = ['👍', '👎', '❤️', '😂', '🤣', '😮', '😢', '😡', '🙏', '🔥', '🎉', '👀',
+    '💯', '✅', '❌', '😍', '🤔', '😭', '🥳', '😎', '💀', '👏', '💜', '✨'];
+
+const escXml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Coloured circle with a letter, used when a group has no icon
+function letterIcon(name, seed) {
+    let h = 0;
+    for (const ch of String(seed)) h = (h * 31 + ch.charCodeAt(0)) % 360;
+    const letter = escXml((Array.from(String(name).trim())[0] || '?').toUpperCase());
+    return 'data:image/svg+xml,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' +
+        `<circle cx="50" cy="50" r="50" fill="hsl(${h},55%,42%)"/>` +
+        `<text x="50" y="50" dy=".35em" text-anchor="middle" font-family="Arial,sans-serif" font-size="52" font-weight="700" fill="#fff">${letter}</text></svg>`
+    );
+}
+
 let usersById = {};
 let stopUsers = null;
 let beatTimer = null;
@@ -147,12 +167,30 @@ let tickTimer = null;
 let pendingImage = null;
 let firstLoad = true;
 
+// groups
+let groups = {};               // gid -> { id, name, icon, ownerUid }
+let groupUnsubs = {};          // gid -> stop listening
+let indexIds = new Set();      // gids from my "groups I'm in" list
+let indexReady = false;
+let stopMyGroups = null;
+let activeGid = null;
+let stopMessages = null;
+let stopMembers = null;
+let membersOfActive = new Set();
+let pendingSelect = null;
+let reactTarget = null;
+
 const avatarOf = (uid) => (usersById[uid] && usersById[uid].avatar) || DEFAULT_AVATAR;
 const nameOf = (uid, fallback) => {
     const u = usersById[uid];
     return (u && (u.displayName || u.username)) || fallback || 'unknown';
 };
 const isOnline = (u) => !!u.lastSeen && u.lastSeen.toMillis() > Date.now() - 150000;
+const groupIcon = (g) => g.icon || letterIcon(g.name, g.id);
+const sortedGroups = () => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
+const isOwner = () => !!(me && activeGid && groups[activeGid] && groups[activeGid].ownerUid === me.uid);
+const groupRef = (gid) => db.collection('groups').doc(gid);
+const messageRef = (mid) => groupRef(activeGid).collection('messages').doc(mid);
 
 async function enterChat() {
     const user = auth.currentUser;
@@ -182,12 +220,13 @@ async function enterChat() {
     $('auth-screen').hidden = true;
     $('chat-screen').hidden = false;
 
+    applySidebarState();
     listenUsers();
-    listenMessages();
+    listenMyGroups();
     startPresence();
 }
 
-// ----- members list + online status -----
+// ---------- Profiles, members list, online status ----------
 function listenUsers() {
     if (stopUsers) stopUsers();
     stopUsers = db.collection('users').onSnapshot((snap) => {
@@ -200,11 +239,13 @@ function listenUsers() {
     }, (err) => console.error('Users listener failed:', err));
 }
 
+// Shows only the people in the group you're looking at
 function renderMembers() {
     if (!me) return;
-    const people = Object.entries(usersById).map(([uid, u]) => ({
-        ...u, uid, shown: u.displayName || u.username, online: uid === me.uid || isOnline(u),
-    }));
+    const ownerUid = activeGid && groups[activeGid] ? groups[activeGid].ownerUid : null;
+    const people = Object.entries(usersById)
+        .filter(([uid]) => membersOfActive.has(uid))
+        .map(([uid, u]) => ({ ...u, uid, shown: u.displayName || u.username, online: uid === me.uid || isOnline(u) }));
     people.sort((a, b) => (b.online - a.online) || a.shown.localeCompare(b.shown));
 
     const box = $('members');
@@ -222,7 +263,7 @@ function renderMembers() {
         const info = document.createElement('div');
         const name = document.createElement('div');
         name.className = 'm-name';
-        name.textContent = u.shown;
+        name.textContent = u.shown + (u.uid === ownerUid ? ' 👑' : '');
         const status = document.createElement('div');
         status.className = 'm-status' + (u.online ? ' on' : '');
         status.textContent = u.online ? 'Online' : 'Offline';
@@ -250,7 +291,7 @@ function refreshNames() {
 function beat() {
     if (!me || document.visibilityState !== 'visible') return;
     db.collection('users').doc(me.uid)
-        .update({ lastSeen: firebase.firestore.FieldValue.serverTimestamp() })
+        .update({ lastSeen: serverTime() })
         .catch(() => {});
 }
 document.addEventListener('visibilitychange', beat);
@@ -259,31 +300,302 @@ function startPresence() {
     clearInterval(beatTimer);
     clearInterval(tickTimer);
     beat();
-    beatTimer = setInterval(beat, 60000);       // "I'm here" once a minute
+    beatTimer = setInterval(beat, 60000);          // "I'm here" once a minute
     tickTimer = setInterval(renderMembers, 30000); // refresh Online/Offline labels
 }
 
-// ----- messages -----
-function listenMessages() {
-    if (stopListening) stopListening();
+// ---------- Groups ----------
+function listenMyGroups() {
+    if (stopMyGroups) stopMyGroups();
+    indexReady = false;
+    indexIds = new Set();
+    stopMyGroups = db.collection('users').doc(me.uid).collection('groups')
+        .onSnapshot((snap) => {
+            snap.docChanges().forEach((ch) => {
+                const gid = ch.doc.id;
+                if (ch.type === 'added') { indexIds.add(gid); watchGroup(gid); }
+                if (ch.type === 'removed') { indexIds.delete(gid); dropGroup(gid, true); }
+            });
+            indexReady = true;
+            ensureActive();
+        }, (err) => console.error('Group list failed:', err));
+}
+
+function watchGroup(gid) {
+    if (groupUnsubs[gid]) return;
+    groupUnsubs[gid] = groupRef(gid).onSnapshot((doc) => {
+        if (!doc.exists) return;
+        groups[gid] = { id: gid, ...doc.data() };
+        renderGroups();
+        if (gid === activeGid) { renderGroupHead(); renderMembers(); }
+        if (pendingSelect === gid) { pendingSelect = null; selectGroup(gid); }
+        ensureActive();
+    }, () => {
+        // Happens when you're removed from the group; the group list update handles the rest.
+        delete groupUnsubs[gid];
+    });
+}
+
+function dropGroup(gid, notify) {
+    if (groupUnsubs[gid]) { groupUnsubs[gid](); delete groupUnsubs[gid]; }
+    const g = groups[gid];
+    delete groups[gid];
+    if (activeGid === gid) { activeGid = null; stopGroupListeners(); }
+    renderGroups();
+    if (notify && g) alert(`You were removed from "${g.name}".`);
+    ensureActive();
+}
+
+function ensureActive() {
+    if (!indexReady) return;
+    if (activeGid && groups[activeGid]) return;
+    const list = sortedGroups();
+    if (list.length) {
+        const saved = lsGet('lastGroup');
+        selectGroup((list.find((g) => g.id === saved) || list[0]).id);
+    } else if (indexIds.size === 0) {
+        activeGid = null;
+        stopGroupListeners();
+        $('group-view').hidden = true;
+        $('empty-state').hidden = false;
+    }
+}
+
+function selectGroup(gid) {
+    if (!groups[gid]) return;
+    if (gid === activeGid && stopMessages) { renderGroups(); return; }
+    activeGid = gid;
+    lsSet('lastGroup', gid);
+    $('empty-state').hidden = true;
+    $('group-view').hidden = false;
+    $('notice').textContent = '';
+    renderGroups();
+    renderGroupHead();
+    listenMessages(gid);
+    listenGroupMembers(gid);
+}
+
+function stopGroupListeners() {
+    if (stopMessages) stopMessages();
+    if (stopMembers) stopMembers();
+    stopMessages = null;
+    stopMembers = null;
+    membersOfActive = new Set();
+    $('messages').innerHTML = '';
+    renderMembers();
+}
+
+function renderGroups() {
+    const box = $('group-list');
+    box.innerHTML = '';
+    sortedGroups().forEach((g) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'group-item' + (g.id === activeGid ? ' active' : '');
+        b.title = g.name;
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = groupIcon(g);
+        const label = document.createElement('span');
+        label.textContent = g.name;
+        b.append(img, label);
+        b.onclick = () => selectGroup(g.id);
+        box.append(b);
+    });
+}
+
+function renderGroupHead() {
+    const g = groups[activeGid];
+    if (!g || !me) return;
+    $('gh-icon').src = groupIcon(g);
+    $('gh-name').textContent = g.name;
+    $('gh-gear').hidden = g.ownerUid !== me.uid;
+}
+
+function listenGroupMembers(gid) {
+    if (stopMembers) stopMembers();
+    membersOfActive = new Set();
+    renderMembers();
+    stopMembers = groupRef(gid).collection('members').onSnapshot((snap) => {
+        membersOfActive = new Set(snap.docs.map((d) => d.id));
+        renderMembers();
+    }, (err) => console.error('Members listener failed:', err));
+}
+
+// 8-character invite code (also the group's ID)
+function makeCode() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    return Array.from(bytes, (b) => alphabet[b % 32]).join('');
+}
+
+async function createGroup(name, icon) {
+    const gid = makeCode();
+    const g = groupRef(gid);
+    const data = { name, ownerUid: me.uid, createdAt: serverTime() };
+    if (icon) data.icon = icon;
+    const batch = db.batch();
+    batch.set(g, data);
+    batch.set(g.collection('members').doc(me.uid), { joinedAt: serverTime() });
+    batch.set(db.collection('users').doc(me.uid).collection('groups').doc(gid), { joinedAt: serverTime() });
+    await batch.commit();
+    return gid;
+}
+
+// ---------- Sidebar ----------
+function applySidebarState() {
+    let c = lsGet('sbCollapsed');
+    if (c === null) c = window.innerWidth < 800 ? '1' : '0';
+    $('sidebar').classList.toggle('collapsed', c === '1');
+}
+$('sb-toggle').onclick = () => {
+    const collapsed = $('sidebar').classList.toggle('collapsed');
+    lsSet('sbCollapsed', collapsed ? '1' : '0');
+};
+$('sb-plus').onclick = () => { $('sb-menu').hidden = !$('sb-menu').hidden; };
+$('mk-group').onclick = () => { $('sb-menu').hidden = true; openGroupModal('create'); };
+$('jn-group').onclick = () => { $('sb-menu').hidden = true; openJoinModal(); };
+$('es-create').onclick = () => openGroupModal('create');
+$('es-join').onclick = openJoinModal;
+$('gh-gear').onclick = () => openGroupModal('edit');
+
+// ---------- Create / configure group window ----------
+let gmMode = 'create';
+let gmIcon = null;      // new icon picked in this window (null = unchanged)
+
+function openGroupModal(mode) {
+    gmMode = mode;
+    gmIcon = null;
+    $('gm-msg').textContent = '';
+    const g = groups[activeGid];
+    if (mode === 'edit' && g && isOwner()) {
+        $('gm-title').textContent = 'Group Settings';
+        $('gm-name').value = g.name;
+        $('gm-icon').src = groupIcon(g);
+        $('gm-code').textContent = g.id.slice(0, 4) + '-' + g.id.slice(4);
+        $('gm-code-row').hidden = false;
+        $('gm-save').textContent = 'Save';
+    } else {
+        gmMode = 'create';
+        $('gm-title').textContent = 'Create Group';
+        $('gm-name').value = '';
+        $('gm-icon').src = letterIcon('?', 'new');
+        $('gm-code-row').hidden = true;
+        $('gm-save').textContent = 'Create';
+    }
+    $('group-modal').hidden = false;
+    $('gm-name').focus();
+}
+
+$('gm-close').onclick = () => { $('group-modal').hidden = true; };
+$('group-modal').onclick = (e) => { if (e.target === $('group-modal')) $('group-modal').hidden = true; };
+$('gm-icon-btn').onclick = () => $('gm-icon-file').click();
+$('gm-icon-file').onchange = async () => {
+    const f = $('gm-icon-file').files[0];
+    $('gm-icon-file').value = '';
+    if (!f) return;
+    try {
+        gmIcon = await shrinkImage(f, 128, 50000);
+        $('gm-icon').src = gmIcon;
+    } catch (err) {
+        $('gm-msg').textContent = err.message;
+    }
+};
+$('gm-name').oninput = () => {
+    if (!gmIcon && gmMode === 'create') $('gm-icon').src = letterIcon($('gm-name').value || '?', 'new');
+};
+$('gm-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('gm-save').click(); } };
+$('gm-copy').onclick = async () => {
+    try {
+        await navigator.clipboard.writeText($('gm-code').textContent);
+        $('gm-copy').textContent = 'Copied!';
+        setTimeout(() => { $('gm-copy').textContent = 'Copy'; }, 1500);
+    } catch (_) { /* clipboard not available */ }
+};
+
+$('gm-save').onclick = async () => {
+    const name = $('gm-name').value.trim();
+    if (!name) { $('gm-msg').textContent = 'Enter a group name.'; return; }
+    $('gm-save').disabled = true;
+    try {
+        if (gmMode === 'create') {
+            pendingSelect = await createGroup(name, gmIcon);
+        } else {
+            const data = { name };
+            if (gmIcon) data.icon = gmIcon;
+            await groupRef(activeGid).update(data);
+        }
+        $('group-modal').hidden = true;
+    } catch (err) {
+        $('gm-msg').textContent = err.code === 'permission-denied'
+            ? 'Not allowed. Make sure the new rules are published in Firebase.'
+            : err.message;
+    } finally {
+        $('gm-save').disabled = false;
+    }
+};
+
+// ---------- Join group window ----------
+function openJoinModal() {
+    $('jn-code').value = '';
+    $('jn-msg').textContent = '';
+    $('join-modal').hidden = false;
+    $('jn-code').focus();
+}
+$('jn-close').onclick = () => { $('join-modal').hidden = true; };
+$('join-modal').onclick = (e) => { if (e.target === $('join-modal')) $('join-modal').hidden = true; };
+$('jn-code').oninput = () => { $('jn-code').value = $('jn-code').value.toUpperCase(); };
+$('jn-code').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('jn-save').click(); } };
+
+$('jn-save').onclick = async () => {
+    const msg = $('jn-msg');
+    msg.textContent = '';
+    const gid = $('jn-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (gid.length !== 8) { msg.textContent = 'Invite codes have 8 letters/numbers, like ABCD-2345.'; return; }
+    if (indexIds.has(gid)) { $('join-modal').hidden = true; selectGroup(gid); return; }
+    $('jn-save').disabled = true;
+    try {
+        const batch = db.batch();
+        batch.set(groupRef(gid).collection('members').doc(me.uid), { joinedAt: serverTime() });
+        batch.set(db.collection('users').doc(me.uid).collection('groups').doc(gid), { joinedAt: serverTime() });
+        await batch.commit();
+        pendingSelect = gid;
+        $('join-modal').hidden = true;
+    } catch (err) {
+        msg.textContent = err.code === 'permission-denied' ? "That code doesn't match any group." : err.message;
+    } finally {
+        $('jn-save').disabled = false;
+    }
+};
+
+// ---------- Messages ----------
+function listenMessages(gid) {
+    if (stopMessages) stopMessages();
     firstLoad = true;
     $('messages').innerHTML = '';
-    stopListening = db.collection('messages')
+    stopMessages = groupRef(gid).collection('messages')
         .orderBy('createdAt').limitToLast(100)
         .onSnapshot((snapshot) => {
             const list = $('messages');
             const atBottom = firstLoad || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
             snapshot.docChanges().forEach((ch) => {
-                if (ch.type === 'added') addMessage(ch.doc.data({ serverTimestamps: 'estimate' }), atBottom);
+                const data = ch.doc.data({ serverTimestamps: 'estimate' });
+                if (ch.type === 'added') addMessage(ch.doc.id, data, atBottom, ch.newIndex);
+                else if (ch.type === 'modified') updateMessage(ch.doc.id, data);
+                else removeMessage(ch.doc.id);
             });
             firstLoad = false;
             if (atBottom) list.scrollTop = list.scrollHeight;
         }, (err) => console.error('Messages listener failed:', err));
 }
 
-function addMessage(m, stick) {
+const findRow = (mid) => $('messages').querySelector(`[data-mid="${mid}"]`);
+
+function addMessage(mid, m, stick, index) {
     const row = document.createElement('div');
     row.className = 'message';
+    row.dataset.mid = mid;
+    row._r = m.reactions || {};
 
     const av = document.createElement('img');
     av.className = 'avatar';
@@ -326,11 +638,122 @@ function addMessage(m, stick) {
         col.append(pic);
     }
 
-    row.append(av, col);
-    $('messages').append(row);
+    const reactions = document.createElement('div');
+    reactions.className = 'reactions';
+    col.append(reactions);
+
+    // hover tools: add reaction (everyone), delete (group owner only)
+    const tools = document.createElement('div');
+    tools.className = 'msg-tools';
+    const rb = document.createElement('button');
+    rb.type = 'button';
+    rb.className = 'react-btn';
+    rb.title = 'Add reaction';
+    rb.textContent = '☺';
+    rb.onclick = () => openReactPanel(rb, mid);
+    tools.append(rb);
+    if (isOwner()) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.title = 'Delete message';
+        del.textContent = '🗑';
+        del.onclick = () => deleteMessage(mid);
+        tools.append(del);
+    }
+
+    row.append(av, col, tools);
+    renderReactions(row);
+
+    // on touch screens there is no hover: tap a message to show its tools
+    if (window.matchMedia('(hover: none)').matches) {
+        row.onclick = (e) => {
+            if (e.target.closest('button, .msg-img')) return;
+            row.classList.toggle('tools');
+        };
+    }
+
+    const list = $('messages');
+    list.insertBefore(row, list.children[index] || null);
 }
 
-// ----- images (stored as small compressed pictures in the database) -----
+function updateMessage(mid, m) {
+    const row = findRow(mid);
+    if (!row) return;
+    row._r = m.reactions || {};
+    renderReactions(row);
+}
+
+function removeMessage(mid) {
+    const row = findRow(mid);
+    if (row) row.remove();
+}
+
+async function deleteMessage(mid) {
+    if (!confirm('Delete this message for everyone?')) return;
+    try {
+        await messageRef(mid).delete();
+    } catch (err) {
+        alert('Could not delete: ' + err.message);
+    }
+}
+
+// ---------- Reactions ----------
+function renderReactions(row) {
+    const box = row.querySelector('.reactions');
+    box.innerHTML = '';
+    const byEmoji = {};
+    Object.entries(row._r || {}).forEach(([uid, list]) => {
+        (list || []).forEach((e) => { (byEmoji[e] = byEmoji[e] || []).push(uid); });
+    });
+    Object.entries(byEmoji).forEach(([emoji, uids]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip' + (uids.includes(me.uid) ? ' mine' : '');
+        b.title = uids.map((u) => nameOf(u)).join(', ');
+        b.textContent = emoji + ' ' + uids.length;
+        b.onclick = () => toggleReaction(row.dataset.mid, emoji);
+        box.append(b);
+    });
+}
+
+function toggleReaction(mid, emoji) {
+    const row = findRow(mid);
+    const mine = (row && row._r && row._r[me.uid]) || [];
+    const op = mine.includes(emoji)
+        ? firebase.firestore.FieldValue.arrayRemove(emoji)
+        : firebase.firestore.FieldValue.arrayUnion(emoji);
+    messageRef(mid).update({ ['reactions.' + me.uid]: op })
+        .catch((err) => console.error('Reaction failed:', err));
+}
+
+const reactPanel = $('react-panel');
+QUICK_REACTIONS.forEach((e) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = e;
+    b.onclick = () => {
+        const mid = reactTarget;
+        reactPanel.hidden = true;
+        if (mid) toggleReaction(mid, e);
+    };
+    reactPanel.append(b);
+});
+
+function openReactPanel(btn, mid) {
+    reactTarget = mid;
+    reactPanel.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const w = reactPanel.offsetWidth;
+    const h = reactPanel.offsetHeight;
+    const left = Math.min(Math.max(8, r.right - w), window.innerWidth - w - 8);
+    let top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8) top = r.top - h - 6;
+    reactPanel.style.left = left + 'px';
+    reactPanel.style.top = Math.max(8, top) + 'px';
+}
+$('messages').addEventListener('scroll', () => { reactPanel.hidden = true; });
+
+// ---------- Images (stored as small compressed pictures in the database) ----------
 function loadImage(file) {
     return new Promise((resolve, reject) => {
         const url = URL.createObjectURL(file);
@@ -375,7 +798,7 @@ function clearPending() {
     $('pending-img').removeAttribute('src');
 }
 
-// ----- emoji board + plus menu -----
+// ---------- Emoji board + plus menu ----------
 const emojiPanel = $('emoji-panel');
 EMOJIS.forEach((e) => {
     const b = document.createElement('button');
@@ -399,6 +822,8 @@ $('plus-btn').onclick = () => { emojiPanel.hidden = true; $('plus-menu').hidden 
 document.addEventListener('click', (e) => {
     if (!e.target.closest('.emoji-wrap')) emojiPanel.hidden = true;
     if (!e.target.closest('.plus-wrap')) $('plus-menu').hidden = true;
+    if (!e.target.closest('.sb-plus-wrap')) $('sb-menu').hidden = true;
+    if (!e.target.closest('#react-panel') && !e.target.closest('.react-btn')) reactPanel.hidden = true;
 });
 
 $('add-image').onclick = () => { $('plus-menu').hidden = true; $('file').click(); };
@@ -411,7 +836,7 @@ $('file').onchange = async () => {
 };
 $('pending-x').onclick = clearPending;
 
-// ----- edit profile window -----
+// ---------- Edit profile window ----------
 async function saveDisplayName() {
     if (!me) return;
     const val = $('pf-name').value.trim();
@@ -443,11 +868,16 @@ async function closeProfile() {
 $('edit-profile').onclick = openProfile;
 $('pf-close').onclick = closeProfile;
 $('profile-modal').onclick = (e) => { if (e.target === $('profile-modal')) closeProfile(); };
-document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('profile-modal').hidden) closeProfile();
-});
 $('pf-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pf-name').blur(); } };
 $('pf-name').onchange = saveDisplayName;
+
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    reactPanel.hidden = true;
+    if (!$('profile-modal').hidden) closeProfile();
+    else if (!$('group-modal').hidden) $('group-modal').hidden = true;
+    else if (!$('join-modal').hidden) $('join-modal').hidden = true;
+});
 
 // profile picture (saves as soon as you pick one)
 $('pf-avatar-btn').onclick = () => $('avatar-file').click();
@@ -465,12 +895,59 @@ $('avatar-file').onchange = async () => {
     }
 };
 
-// ----- sending -----
+// ---------- Sending + commands ----------
+let noticeTimer = null;
+function notice(text) {
+    $('notice').textContent = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 6000);
+}
+
+async function runCommand(text) {
+    const parts = text.slice(1).trim().split(/\s+/);
+    const cmd = (parts.shift() || '').toLowerCase();
+
+    if (cmd !== 'kick') {
+        notice('Unknown command. Try: /kick user:name');
+        return;
+    }
+    if (!isOwner()) { notice('Only the group owner can use /kick.'); return; }
+
+    const m = parts.join(' ').match(/^(?:user:)?\s*@?([A-Za-z0-9_]{3,20})$/i);
+    if (!m) { notice('Use it like this: /kick user:name'); return; }
+
+    const username = m[1].toLowerCase();
+    const found = Object.entries(usersById).find(([, u]) => u.username === username);
+    if (!found) { notice(`I can't find a user called @${username}.`); return; }
+    const target = found[0];
+    if (target === me.uid) { notice("You can't kick yourself."); return; }
+    if (!membersOfActive.has(target)) { notice(`@${username} isn't in this group.`); return; }
+
+    try {
+        const batch = db.batch();
+        batch.delete(groupRef(activeGid).collection('members').doc(target));
+        batch.delete(db.collection('users').doc(target).collection('groups').doc(activeGid));
+        await batch.commit();
+        notice(`Kicked @${username}.`);
+    } catch (err) {
+        notice('Could not kick: ' + (err.code === 'permission-denied'
+            ? 'make sure the new rules are published in Firebase.' : err.message));
+    }
+}
+
 $('send-form').onsubmit = async (e) => {
     e.preventDefault();
+    if (!activeGid) return;
     const text = $('text').value.trim();
     const image = pendingImage;
     if (!text && !image) return;
+
+    if (text.startsWith('/') && !image) {
+        $('text').value = '';
+        await runCommand(text);
+        return;
+    }
+
     $('text').value = '';
     clearPending();
 
@@ -478,12 +955,13 @@ $('send-form').onsubmit = async (e) => {
         uid: me.uid,
         username: me.username,
         text,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        reactions: {},
+        createdAt: serverTime(),
     };
     if (image) msg.image = image;
 
     try {
-        await db.collection('messages').add(msg);
+        await groupRef(activeGid).collection('messages').add(msg);
         const list = $('messages');
         list.scrollTop = list.scrollHeight;
     } catch (err) {
@@ -493,19 +971,33 @@ $('send-form').onsubmit = async (e) => {
     }
 };
 
-// ----- logout (button is inside the edit profile window) -----
+// ---------- Logout (button is inside the edit profile window) ----------
 $('pf-logout').onclick = async () => {
     $('profile-modal').hidden = true;
-    if (stopListening) stopListening();
+    if (stopMyGroups) stopMyGroups();
+    Object.values(groupUnsubs).forEach((stop) => stop());
+    if (stopMessages) stopMessages();
+    if (stopMembers) stopMembers();
     if (stopUsers) stopUsers();
-    stopListening = null;
-    stopUsers = null;
+    stopMyGroups = stopMessages = stopMembers = stopUsers = null;
+    groupUnsubs = {};
     clearInterval(beatTimer);
     clearInterval(tickTimer);
     await auth.signOut();
     me = null;
     usersById = {};
+    groups = {};
+    indexIds = new Set();
+    indexReady = false;
+    activeGid = null;
+    membersOfActive = new Set();
+    pendingSelect = null;
     clearPending();
+    $('messages').innerHTML = '';
+    $('members').innerHTML = '';
+    $('group-list').innerHTML = '';
+    $('empty-state').hidden = true;
+    $('group-view').hidden = true;
     $('chat-screen').hidden = true;
     $('auth-screen').hidden = false;
     $('password').value = '';
