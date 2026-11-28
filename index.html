@@ -1,3 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Acecord</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Decorative background -->
+<div class="bg">
+    <div class="stripe s1"></div>
+    <div class="stripe s2"></div>
+    <div class="stripe s3"></div>
+    <div class="stripe s4"></div>
+    <div class="circle c1"></div>
+    <div class="circle c2"></div>
+</div>
+
+<!-- Login / signup -->
+<main id="auth-screen">
+    <h1 class="logo">Acecord</h1>
+    <form id="auth-form" class="card">
+        <label for="username">Username:</label>
+        <input id="username" autocomplete="username" required>
+
+        <div id="key-wrap" hidden>
+            <label for="key">Access key:</label>
+            <input id="key" autocomplete="off">
+        </div>
+
+        <label for="password">Password:</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+
+        <button id="login-btn" type="submit" class="big">Login</button>
+        <button id="signup-btn" type="button">Create Account</button>
+        <p id="auth-msg" class="msg"></p>
+    </form>
+</main>
+
 <!-- Chat -->
 <section id="chat-screen" hidden>
     <header class="topbar">
@@ -49,3 +93,10 @@
         </aside>
     </div>
 </section>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
