@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chatroom</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Login / signup -->
+<main id="auth-screen" class="card">
+    <h1>Chatroom</h1>
+    <div class="tabs">
+        <button id="tab-login" class="active" type="button">Log in</button>
+        <button id="tab-signup" type="button">Sign up</button>
+    </div>
+
+    <form id="auth-form">
+        <input id="key" placeholder="Access key" autocomplete="off" hidden>
+        <input id="username" placeholder="Username" autocomplete="username" required>
+        <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+        <button id="auth-submit" type="submit">Log in</button>
+        <p id="auth-msg" class="msg"></p>
+    </form>
+</main>
+
+<!-- Chat -->
+<section id="chat-screen" hidden>
+    <header>
+        <span id="who"></span>
+        <button id="logout" type="button">Log out</button>
+    </header>
+    <div id="messages"></div>
+    <form id="send-form">
+        <input id="text" placeholder="Type a message..." maxlength="1000" autocomplete="off" required>
+        <button type="submit">Send</button>
+    </form>
+</section>
+
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
