@@ -208,6 +208,15 @@ async function enterChat() {
         await createProfile(user.uid, user.email.split('@')[0]);
         snap = await db.collection('users').doc(user.uid).get();
     }
+
+    // keep the profile username in step with the login name (after a username change)
+    const handle = user.email.split('@')[0];
+    if (snap.data().username !== handle) {
+        try {
+            await db.collection('users').doc(user.uid).update({ username: handle });
+            snap = await db.collection('users').doc(user.uid).get();
+        } catch (_) { /* leave it as it is */ }
+    }
     me = { uid: user.uid, ...snap.data() };
 
     $('me-name').textContent = me.displayName || me.username;
@@ -237,7 +246,15 @@ function listenUsers() {
     stopUsers = db.collection('users').onSnapshot((snap) => {
         usersById = {};
         snap.forEach((d) => { usersById[d.id] = d.data({ serverTimestamps: 'estimate' }); });
-        if (me) $('me-name').textContent = nameOf(me.uid, me.username);
+        if (me) {
+            const mine = usersById[me.uid];
+            if (mine && mine.username) {
+                me.username = mine.username;
+                $('pf-username').textContent = '@' + me.username;
+                $('st-username').textContent = '@' + me.username;
+            }
+            $('me-name').textContent = nameOf(me.uid, me.username);
+        }
         renderMembers();
         refreshNames();
         refreshAvatars();
@@ -919,15 +936,6 @@ $('profile-modal').onclick = (e) => { if (e.target === $('profile-modal')) close
 $('pf-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pf-name').blur(); } };
 $('pf-name').onchange = saveDisplayName;
 
-document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    reactPanel.hidden = true;
-    if (!$('profile-modal').hidden) closeProfile();
-    else if (!$('manage-modal').hidden) closeManage();
-    else if (!$('group-modal').hidden) $('group-modal').hidden = true;
-    else if (!$('join-modal').hidden) $('join-modal').hidden = true;
-});
-
 // profile picture (saves as soon as you pick one)
 $('pf-avatar-btn').onclick = () => $('avatar-file').click();
 $('avatar-file').onchange = async () => {
@@ -943,6 +951,152 @@ $('avatar-file').onchange = async () => {
             : err.message);
     }
 };
+
+// ---------- Settings window (change username / password) ----------
+function setMsg(el, text, ok) {
+    el.textContent = text || '';
+    el.classList.toggle('ok', !!ok);
+}
+
+function closeEditors() {
+    $('st-user-form').hidden = true;
+    $('st-pass-form').hidden = true;
+    ['st-new-user', 'st-user-pass', 'st-pass-cur', 'st-pass-new', 'st-pass-new2'].forEach((id) => { $(id).value = ''; });
+    setMsg($('st-user-msg'), '');
+    setMsg($('st-pass-msg'), '');
+}
+
+function openSettings() {
+    if (!me) return;
+    $('st-username').textContent = '@' + me.username;
+    $('st-id').textContent = '#' + me.userNumber;
+    closeEditors();
+    $('settings-modal').hidden = false;
+}
+
+function closeSettings() {
+    $('settings-modal').hidden = true;
+    closeEditors();
+}
+
+$('settings-btn').onclick = openSettings;
+$('st-close').onclick = closeSettings;
+$('settings-modal').onclick = (e) => { if (e.target === $('settings-modal')) closeSettings(); };
+
+$('st-edit-user').onclick = () => {
+    const wasClosed = $('st-user-form').hidden;
+    closeEditors();
+    if (wasClosed) { $('st-user-form').hidden = false; $('st-new-user').focus(); }
+};
+$('st-edit-pass').onclick = () => {
+    const wasClosed = $('st-pass-form').hidden;
+    closeEditors();
+    if (wasClosed) { $('st-pass-form').hidden = false; $('st-pass-cur').focus(); }
+};
+$('st-user-cancel').onclick = closeEditors;
+$('st-pass-cancel').onclick = closeEditors;
+
+// proves it's really you before changing anything sensitive
+async function reauth(password) {
+    const user = auth.currentUser;
+    const cred = firebase.auth.EmailAuthProvider.credential(user.email, password);
+    try {
+        await user.reauthenticateWithCredential(cred);
+    } catch (e) {
+        if (['auth/wrong-password', 'auth/invalid-credential', 'auth/invalid-login-credentials'].includes(e.code)) {
+            throw new Error('Current password is wrong.');
+        }
+        if (e.code === 'auth/too-many-requests') throw new Error('Too many attempts. Try again later.');
+        throw e;
+    }
+    return user;
+}
+
+$('st-user-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('st-user-msg');
+    setMsg(msg, '');
+    const next = $('st-new-user').value.trim().toLowerCase();
+    const pass = $('st-user-pass').value;
+
+    if (!/^[a-z0-9_]{3,20}$/.test(next)) { setMsg(msg, 'Username: 3-20 characters, letters, numbers and _ only.'); return; }
+    if (next === me.username) { setMsg(msg, 'That is already your username.'); return; }
+    if (!pass) { setMsg(msg, 'Enter your current password.'); return; }
+
+    $('st-user-save').disabled = true;
+    try {
+        const user = await reauth(pass);
+        try {
+            await user.updateEmail(toEmail(next));
+        } catch (err) {
+            if (err.code === 'auth/email-already-in-use') throw new Error('That username is taken.');
+            if (err.code === 'auth/operation-not-allowed') {
+                throw new Error('Firebase is blocking username changes. Turn off "Email enumeration protection" in Firebase (Authentication > Settings), then try again.');
+            }
+            throw err;
+        }
+        await user.getIdToken(true);                 // refresh so the database sees the new login name
+        try {
+            await db.collection('users').doc(me.uid).update({ username: next });
+        } catch (err) {
+            throw new Error('Your login name changed, but your profile did not update yet. Refresh the page to finish.');
+        }
+        me.username = next;
+        $('st-username').textContent = '@' + next;
+        $('pf-username').textContent = '@' + next;
+        $('me-name').textContent = nameOf(me.uid, next);
+        $('st-new-user').value = '';
+        $('st-user-pass').value = '';
+        setMsg(msg, 'Username changed. Log in with the new one next time.', true);
+        setTimeout(() => { if (!$('st-user-form').hidden) closeEditors(); }, 2200);
+    } catch (err) {
+        setMsg(msg, err.message || 'Something went wrong.');
+    } finally {
+        $('st-user-save').disabled = false;
+    }
+};
+
+$('st-pass-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('st-pass-msg');
+    setMsg(msg, '');
+    const cur = $('st-pass-cur').value;
+    const n1 = $('st-pass-new').value;
+    const n2 = $('st-pass-new2').value;
+
+    if (!cur) { setMsg(msg, 'Enter your current password.'); return; }
+    if (n1.length < 6) { setMsg(msg, 'New password must be at least 6 characters.'); return; }
+    if (n1 !== n2) { setMsg(msg, "The new passwords don't match."); return; }
+    if (n1 === cur) { setMsg(msg, 'The new password must be different.'); return; }
+
+    $('st-pass-save').disabled = true;
+    try {
+        const user = await reauth(cur);
+        try {
+            await user.updatePassword(n1);
+        } catch (err) {
+            if (err.code === 'auth/weak-password') throw new Error('That password is too weak. Try a longer one.');
+            throw err;
+        }
+        ['st-pass-cur', 'st-pass-new', 'st-pass-new2'].forEach((id) => { $(id).value = ''; });
+        setMsg(msg, 'Password changed.', true);
+        setTimeout(() => { if (!$('st-pass-form').hidden) closeEditors(); }, 2200);
+    } catch (err) {
+        setMsg(msg, err.message || 'Something went wrong.');
+    } finally {
+        $('st-pass-save').disabled = false;
+    }
+};
+
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    reactPanel.hidden = true;
+    if (!$('settings-modal').hidden) closeSettings();
+    else if (!$('profile-modal').hidden) closeProfile();
+    else if (!$('manage-modal').hidden) closeManage();
+    else if (!$('group-modal').hidden) $('group-modal').hidden = true;
+    else if (!$('join-modal').hidden) $('join-modal').hidden = true;
+});
 
 // ---------- Sending + commands ----------
 let noticeTimer = null;
@@ -1023,9 +1177,11 @@ $('send-form').onsubmit = async (e) => {
 // ---------- Logout (Edit Profile window, or the welcome page) ----------
 async function doLogout() {
     $('profile-modal').hidden = true;
+    $('settings-modal').hidden = true;
     $('manage-modal').hidden = true;
     $('group-modal').hidden = true;
     $('join-modal').hidden = true;
+    closeEditors();
     if (stopMyGroups) stopMyGroups();
     Object.values(groupUnsubs).forEach((stop) => stop());
     if (stopMessages) stopMessages();

@@ -51,7 +51,22 @@
                 <polyline points="19,3 6,16 19,29" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
         </button>
+
         <h1 class="logo">Acecord</h1>
+
+        <button id="settings-btn" type="button" class="tb-right" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true">
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(45 12 12)"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(90 12 12)"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(135 12 12)"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(180 12 12)"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(225 12 12)"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(270 12 12)"/>
+                <rect x="10.2" y="0.8" width="3.6" height="5" rx="1" transform="rotate(315 12 12)"/>
+                <path fill-rule="evenodd" d="M12 5.2a6.8 6.8 0 1 0 0 13.6 6.8 6.8 0 0 0 0-13.6zm0 4a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6z"/>
+            </svg>
+        </button>
     </header>
 
     <!-- Groups menu (slides out from the left) -->
@@ -125,6 +140,63 @@
         <button id="es-create" type="button" class="wbtn">Create Group</button>
     </div>
     <button id="es-logout" type="button" class="link welcome-logout">Log out</button>
+</div>
+
+<!-- Settings window -->
+<div id="settings-modal" class="overlay" hidden>
+    <div class="modal-wrap settings-wrap">
+        <div class="st-card">
+            <button id="st-close" type="button" class="pf-x" aria-label="Close">X</button>
+            <h2 class="st-title">Settings</h2>
+
+            <div class="st-section">Account</div>
+
+            <!-- Username -->
+            <div class="st-row">
+                <div class="st-info">
+                    <div class="st-label">Username</div>
+                    <div id="st-username" class="st-value"></div>
+                </div>
+                <button id="st-edit-user" type="button" class="st-edit">Edit</button>
+            </div>
+            <form id="st-user-form" class="st-editor" hidden>
+                <input id="st-new-user" placeholder="New username" autocomplete="off" maxlength="20">
+                <input id="st-user-pass" type="password" placeholder="Current password" autocomplete="current-password">
+                <p id="st-user-msg" class="msg"></p>
+                <div class="st-actions">
+                    <button id="st-user-cancel" type="button" class="st-ghost">Cancel</button>
+                    <button id="st-user-save" type="submit" class="st-save">Save</button>
+                </div>
+            </form>
+
+            <!-- Password -->
+            <div class="st-row">
+                <div class="st-info">
+                    <div class="st-label">Password</div>
+                    <div class="st-value st-dots">••••••••</div>
+                </div>
+                <button id="st-edit-pass" type="button" class="st-edit">Edit</button>
+            </div>
+            <form id="st-pass-form" class="st-editor" hidden>
+                <input id="st-pass-cur" type="password" placeholder="Current password" autocomplete="current-password">
+                <input id="st-pass-new" type="password" placeholder="New password" autocomplete="new-password">
+                <input id="st-pass-new2" type="password" placeholder="Confirm new password" autocomplete="new-password">
+                <p id="st-pass-msg" class="msg"></p>
+                <div class="st-actions">
+                    <button id="st-pass-cancel" type="button" class="st-ghost">Cancel</button>
+                    <button id="st-pass-save" type="submit" class="st-save">Save</button>
+                </div>
+            </form>
+
+            <!-- User ID -->
+            <div class="st-row st-last">
+                <div class="st-info">
+                    <div class="st-label">User ID</div>
+                    <div id="st-id" class="st-value"></div>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- Edit profile window -->
