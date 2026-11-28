@@ -1,63 +1,51 @@
-<!doctype html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Acecord</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css">
-</head>
-<body>
-
-<!-- Decorative background -->
-<div class="bg">
-    <div class="stripe s1"></div>
-    <div class="stripe s2"></div>
-    <div class="stripe s3"></div>
-    <div class="stripe s4"></div>
-    <div class="circle c1"></div>
-    <div class="circle c2"></div>
-</div>
-
-<!-- Login / signup -->
-<main id="auth-screen">
-    <h1 class="logo">Acecord</h1>
-    <form id="auth-form" class="card">
-        <label for="username">Username:</label>
-        <input id="username" autocomplete="username" required>
-
-        <div id="key-wrap" hidden>
-            <label for="key">Access key:</label>
-            <input id="key" autocomplete="off">
-        </div>
-
-        <label for="password">Password:</label>
-        <input id="password" type="password" autocomplete="current-password" required>
-
-        <button id="login-btn" type="submit" class="big">Login</button>
-        <button id="signup-btn" type="button">Create Account</button>
-        <p id="auth-msg" class="msg"></p>
-    </form>
-</main>
-
 <!-- Chat -->
 <section id="chat-screen" hidden>
-    <header>
-        <span id="who"></span>
+    <header class="topbar">
+        <h1 class="logo">Acecord</h1>
         <button id="logout" type="button">Log out</button>
     </header>
-    <div id="messages"></div>
-    <form id="send-form">
-        <input id="text" placeholder="Type a message..." maxlength="1000" autocomplete="off" required>
-        <button type="submit">Send</button>
-    </form>
-</section>
 
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-<script src="app.js"></script>
-</body>
-</html>
+    <div class="app">
+        <div class="chat-panel">
+            <div id="messages"></div>
+
+            <div id="pending" hidden>
+                <img id="pending-img" alt="">
+                <button id="pending-x" type="button" class="link">Remove</button>
+            </div>
+
+            <form id="send-form">
+                <div class="plus-wrap">
+                    <button id="plus-btn" type="button" class="pill plus">+</button>
+                    <div id="plus-menu" class="popup" hidden>
+                        <button id="add-image" type="button" class="menu-item">Upload image (.png / .jpeg)</button>
+                    </div>
+                </div>
+
+                <input id="text" maxlength="1000" autocomplete="off">
+
+                <div class="emoji-wrap">
+                    <button id="emoji-btn" type="button" class="pill face">🙂</button>
+                    <div id="emoji-panel" class="popup" hidden></div>
+                </div>
+            </form>
+
+            <input id="file" type="file" accept="image/png,image/jpeg" hidden>
+            <input id="avatar-file" type="file" accept="image/png,image/jpeg" hidden>
+        </div>
+
+        <aside class="side">
+            <div class="me-pill">
+                <img id="me-avatar" class="avatar" alt="">
+                <div class="me-info">
+                    <div id="me-name" class="me-name"></div>
+                    <div class="me-sub">
+                        <button id="edit-profile" type="button" class="link">Edit Profile</button>
+                        <span id="me-id"></span>
+                    </div>
+                </div>
+            </div>
+            <div id="members" class="members"></div>
+        </aside>
+    </div>
+</section>
