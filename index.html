@@ -46,7 +46,6 @@
 <section id="chat-screen" hidden>
     <header class="topbar">
         <h1 class="logo">Acecord</h1>
-        <button id="logout" type="button">Log out</button>
     </header>
 
     <div class="app">
@@ -93,6 +92,24 @@
         </aside>
     </div>
 </section>
+
+<!-- Edit profile window -->
+<div id="profile-modal" class="overlay" hidden>
+    <div class="modal-wrap">
+        <div class="pf-card">
+            <button id="pf-close" type="button" class="pf-x" aria-label="Close">X</button>
+            <button id="pf-avatar-btn" type="button" class="pf-avatar-btn" title="Change picture">
+                <img id="pf-avatar" class="avatar" alt="">
+                <span class="pf-change">Change</span>
+            </button>
+            <div class="pf-fields">
+                <input id="pf-name" maxlength="32" placeholder="Display name" autocomplete="off">
+                <div id="pf-username" class="pf-username"></div>
+            </div>
+        </div>
+        <button id="pf-logout" type="button" class="pf-logout">Log Out</button>
+    </div>
+</div>
 
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>

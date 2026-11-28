@@ -148,6 +148,10 @@ let pendingImage = null;
 let firstLoad = true;
 
 const avatarOf = (uid) => (usersById[uid] && usersById[uid].avatar) || DEFAULT_AVATAR;
+const nameOf = (uid, fallback) => {
+    const u = usersById[uid];
+    return (u && (u.displayName || u.username)) || fallback || 'unknown';
+};
 const isOnline = (u) => !!u.lastSeen && u.lastSeen.toMillis() > Date.now() - 150000;
 
 async function enterChat() {
@@ -167,10 +171,13 @@ async function enterChat() {
     }
     me = { uid: user.uid, ...snap.data() };
 
-    $('me-name').textContent = me.username;
+    $('me-name').textContent = me.displayName || me.username;
     $('me-id').textContent = '#' + me.userNumber;
     $('me-avatar').dataset.uid = me.uid;
     $('me-avatar').src = me.avatar || DEFAULT_AVATAR;
+    $('pf-avatar').dataset.uid = me.uid;
+    $('pf-avatar').src = me.avatar || DEFAULT_AVATAR;
+    $('pf-username').textContent = '@' + me.username;
 
     $('auth-screen').hidden = true;
     $('chat-screen').hidden = false;
@@ -186,15 +193,19 @@ function listenUsers() {
     stopUsers = db.collection('users').onSnapshot((snap) => {
         usersById = {};
         snap.forEach((d) => { usersById[d.id] = d.data({ serverTimestamps: 'estimate' }); });
+        if (me) $('me-name').textContent = nameOf(me.uid, me.username);
         renderMembers();
+        refreshNames();
         refreshAvatars();
     }, (err) => console.error('Users listener failed:', err));
 }
 
 function renderMembers() {
     if (!me) return;
-    const people = Object.entries(usersById).map(([uid, u]) => ({ ...u, uid, online: uid === me.uid || isOnline(u) }));
-    people.sort((a, b) => (b.online - a.online) || a.username.localeCompare(b.username));
+    const people = Object.entries(usersById).map(([uid, u]) => ({
+        ...u, uid, shown: u.displayName || u.username, online: uid === me.uid || isOnline(u),
+    }));
+    people.sort((a, b) => (b.online - a.online) || a.shown.localeCompare(b.shown));
 
     const box = $('members');
     box.innerHTML = '';
@@ -211,7 +222,7 @@ function renderMembers() {
         const info = document.createElement('div');
         const name = document.createElement('div');
         name.className = 'm-name';
-        name.textContent = u.username;
+        name.textContent = u.shown;
         const status = document.createElement('div');
         status.className = 'm-status' + (u.online ? ' on' : '');
         status.textContent = u.online ? 'Online' : 'Offline';
@@ -226,6 +237,13 @@ function refreshAvatars() {
     document.querySelectorAll('img.avatar[data-uid]').forEach((img) => {
         const src = avatarOf(img.dataset.uid);
         if (img.getAttribute('src') !== src) img.src = src;
+    });
+}
+
+function refreshNames() {
+    document.querySelectorAll('[data-name-uid]').forEach((el) => {
+        const n = nameOf(el.dataset.nameUid, el.dataset.fallback);
+        if (el.textContent !== n) el.textContent = n;
     });
 }
 
@@ -280,7 +298,9 @@ function addMessage(m, stick) {
     head.className = 'msg-head';
     const name = document.createElement('span');
     name.className = 'msg-name';
-    name.textContent = m.username;
+    name.dataset.nameUid = m.uid;
+    name.dataset.fallback = m.username;
+    name.textContent = nameOf(m.uid, m.username);
     const time = document.createElement('span');
     time.className = 'msg-time';
     time.textContent = m.createdAt
@@ -391,8 +411,46 @@ $('file').onchange = async () => {
 };
 $('pending-x').onclick = clearPending;
 
-// ----- profile picture -----
-$('edit-profile').onclick = () => $('avatar-file').click();
+// ----- edit profile window -----
+async function saveDisplayName() {
+    if (!me) return;
+    const val = $('pf-name').value.trim();
+    const current = nameOf(me.uid, me.username);
+    if (!val) { $('pf-name').value = current; return; }
+    if (val === current) return;
+    try {
+        await db.collection('users').doc(me.uid).update({ displayName: val });
+    } catch (err) {
+        alert(err.code === 'permission-denied'
+            ? 'Could not save your name. Make sure the new rules are published in Firebase.'
+            : err.message);
+        $('pf-name').value = current;
+    }
+}
+
+function openProfile() {
+    if (!me) return;
+    $('pf-name').value = nameOf(me.uid, me.username);
+    $('profile-modal').hidden = false;
+    $('pf-name').focus();
+}
+
+async function closeProfile() {
+    $('profile-modal').hidden = true;
+    await saveDisplayName();
+}
+
+$('edit-profile').onclick = openProfile;
+$('pf-close').onclick = closeProfile;
+$('profile-modal').onclick = (e) => { if (e.target === $('profile-modal')) closeProfile(); };
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('profile-modal').hidden) closeProfile();
+});
+$('pf-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pf-name').blur(); } };
+$('pf-name').onchange = saveDisplayName;
+
+// profile picture (saves as soon as you pick one)
+$('pf-avatar-btn').onclick = () => $('avatar-file').click();
 $('avatar-file').onchange = async () => {
     const f = $('avatar-file').files[0];
     $('avatar-file').value = '';
@@ -435,8 +493,9 @@ $('send-form').onsubmit = async (e) => {
     }
 };
 
-// ----- logout -----
-$('logout').onclick = async () => {
+// ----- logout (button is inside the edit profile window) -----
+$('pf-logout').onclick = async () => {
+    $('profile-modal').hidden = true;
     if (stopListening) stopListening();
     if (stopUsers) stopUsers();
     stopListening = null;
