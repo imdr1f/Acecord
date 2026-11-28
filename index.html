@@ -45,41 +45,33 @@
 <!-- Chat -->
 <section id="chat-screen" hidden>
     <header class="topbar">
+        <button id="sb-toggle" type="button" class="sb-toggle" aria-label="Groups menu">
+            <span class="ham"></span>
+            <svg class="chev" viewBox="0 0 24 32" width="22" height="30" aria-hidden="true">
+                <polyline points="19,3 6,16 19,29" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </button>
         <h1 class="logo">Acecord</h1>
     </header>
 
+    <!-- Groups menu (slides out from the left) -->
+    <aside id="sidebar" class="sidebar">
+        <div class="sb-top">
+            <button id="sb-manage" type="button" class="mg-btn" hidden>Manage Group</button>
+        </div>
+        <div id="group-list" class="group-list"></div>
+        <div class="sb-plus-wrap">
+            <button id="sb-plus" type="button" class="sb-plus" title="Create or join a group">+</button>
+            <div id="sb-menu" class="popup" hidden>
+                <button id="mk-group" type="button" class="menu-item">Create Group</button>
+                <button id="jn-group" type="button" class="menu-item">Join Group</button>
+            </div>
+        </div>
+    </aside>
+
     <div class="app">
-
-        <!-- Groups sidebar -->
-        <aside id="sidebar" class="sidebar">
-            <button id="sb-toggle" type="button" class="sb-toggle" title="Collapse / expand">☰</button>
-            <div id="group-list" class="group-list"></div>
-            <div class="sb-plus-wrap">
-                <button id="sb-plus" type="button" class="sb-plus" title="Create or join a group">+</button>
-                <div id="sb-menu" class="popup" hidden>
-                    <button id="mk-group" type="button" class="menu-item">Create Group</button>
-                    <button id="jn-group" type="button" class="menu-item">Join Group</button>
-                </div>
-            </div>
-        </aside>
-
-        <!-- Chat panel -->
         <div class="chat-panel">
-
-            <div id="empty-state" hidden>
-                <h2>No chatrooms yet</h2>
-                <p>Create your own group or join one with an invite code.</p>
-                <button id="es-create" type="button" class="big-btn">Create Group</button>
-                <button id="es-join" type="button" class="big-btn">Join Group</button>
-            </div>
-
             <div id="group-view" hidden>
-                <div class="group-head">
-                    <button id="gh-gear" type="button" class="gear" title="Group settings" hidden>⚙</button>
-                    <img id="gh-icon" class="avatar" alt="">
-                    <div id="gh-name" class="gh-name"></div>
-                </div>
-
                 <div id="messages"></div>
                 <div id="notice"></div>
 
@@ -107,9 +99,9 @@
 
             <input id="file" type="file" accept="image/png,image/jpeg" hidden>
             <input id="avatar-file" type="file" accept="image/png,image/jpeg" hidden>
+            <input id="mg-icon-file" type="file" accept="image/png,image/jpeg" hidden>
         </div>
 
-        <!-- Right column -->
         <aside class="side">
             <div class="me-pill">
                 <img id="me-avatar" class="avatar" alt="">
@@ -125,6 +117,15 @@
         </aside>
     </div>
 </section>
+
+<!-- First page for people who are in no groups -->
+<div id="welcome-screen" hidden>
+    <div class="welcome-card">
+        <button id="es-join" type="button" class="wbtn">Join Group</button>
+        <button id="es-create" type="button" class="wbtn">Create Group</button>
+    </div>
+    <button id="es-logout" type="button" class="link welcome-logout">Log out</button>
+</div>
 
 <!-- Edit profile window -->
 <div id="profile-modal" class="overlay" hidden>
@@ -144,22 +145,35 @@
     </div>
 </div>
 
-<!-- Create / configure group window -->
+<!-- Manage group window (group owner only) -->
+<div id="manage-modal" class="overlay" hidden>
+    <div class="modal-wrap">
+        <div class="pf-card">
+            <button id="mg-close" type="button" class="pf-x" aria-label="Close">X</button>
+            <button id="mg-icon-btn" type="button" class="pf-avatar-btn" title="Change group icon">
+                <img id="mg-icon" class="avatar" alt="">
+                <span class="pf-change">Change</span>
+            </button>
+            <div class="pf-fields">
+                <input id="mg-name" maxlength="32" placeholder="Group name" autocomplete="off">
+                <div id="mg-code" class="pf-username"></div>
+            </div>
+        </div>
+        <button id="mg-copy" type="button" class="pf-logout">Copy Invite Code</button>
+    </div>
+</div>
+
+<!-- Create group window -->
 <div id="group-modal" class="overlay" hidden>
     <div class="dialog">
         <button id="gm-close" type="button" class="pf-x" aria-label="Close">X</button>
-        <h2 id="gm-title">Create Group</h2>
+        <h2>Create Group</h2>
         <div class="gm-row">
-            <button id="gm-icon-btn" type="button" class="pf-avatar-btn gm-icon" title="Change icon">
+            <button id="gm-icon-btn" type="button" class="pf-avatar-btn gm-icon" title="Choose an icon">
                 <img id="gm-icon" class="avatar" alt="">
                 <span class="pf-change">Icon</span>
             </button>
             <input id="gm-name" maxlength="32" placeholder="Group name" autocomplete="off">
-        </div>
-        <div id="gm-code-row" class="code-row" hidden>
-            <span>Invite code:</span>
-            <b id="gm-code"></b>
-            <button id="gm-copy" type="button" class="link">Copy</button>
         </div>
         <p id="gm-msg" class="msg"></p>
         <button id="gm-save" type="button" class="big-btn">Create</button>

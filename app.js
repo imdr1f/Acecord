@@ -187,6 +187,7 @@ const nameOf = (uid, fallback) => {
 };
 const isOnline = (u) => !!u.lastSeen && u.lastSeen.toMillis() > Date.now() - 150000;
 const groupIcon = (g) => g.icon || letterIcon(g.name, g.id);
+const prettyCode = (gid) => gid.slice(0, 4) + '-' + gid.slice(4);
 const sortedGroups = () => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
 const isOwner = () => !!(me && activeGid && groups[activeGid] && groups[activeGid].ownerUid === me.uid);
 const groupRef = (gid) => db.collection('groups').doc(gid);
@@ -219,6 +220,10 @@ async function enterChat() {
 
     $('auth-screen').hidden = true;
     $('chat-screen').hidden = false;
+
+    // cover the screen while we find out which groups you're in
+    $('welcome-screen').classList.add('loading');
+    $('welcome-screen').hidden = false;
 
     applySidebarState();
     listenUsers();
@@ -327,7 +332,7 @@ function watchGroup(gid) {
         if (!doc.exists) return;
         groups[gid] = { id: gid, ...doc.data() };
         renderGroups();
-        if (gid === activeGid) { renderGroupHead(); renderMembers(); }
+        if (gid === activeGid) { updateGroupUi(); renderMembers(); }
         if (pendingSelect === gid) { pendingSelect = null; selectGroup(gid); }
         ensureActive();
     }, () => {
@@ -354,10 +359,13 @@ function ensureActive() {
         const saved = lsGet('lastGroup');
         selectGroup((list.find((g) => g.id === saved) || list[0]).id);
     } else if (indexIds.size === 0) {
+        // not in any group: show the Join / Create page
         activeGid = null;
         stopGroupListeners();
         $('group-view').hidden = true;
-        $('empty-state').hidden = false;
+        $('welcome-screen').classList.remove('loading');
+        $('welcome-screen').hidden = false;
+        setSidebar(false);
     }
 }
 
@@ -366,13 +374,14 @@ function selectGroup(gid) {
     if (gid === activeGid && stopMessages) { renderGroups(); return; }
     activeGid = gid;
     lsSet('lastGroup', gid);
-    $('empty-state').hidden = true;
+    $('welcome-screen').hidden = true;
     $('group-view').hidden = false;
     $('notice').textContent = '';
     renderGroups();
-    renderGroupHead();
+    updateGroupUi();
     listenMessages(gid);
     listenGroupMembers(gid);
+    if (window.innerWidth < 800) setSidebar(false);
 }
 
 function stopGroupListeners() {
@@ -383,6 +392,13 @@ function stopGroupListeners() {
     membersOfActive = new Set();
     $('messages').innerHTML = '';
     renderMembers();
+}
+
+// message box hint + "Manage Group" button (only for the person who made the group)
+function updateGroupUi() {
+    const g = groups[activeGid];
+    $('text').placeholder = g ? 'Message ' + g.name : '';
+    $('sb-manage').hidden = !isOwner();
 }
 
 function renderGroups() {
@@ -402,14 +418,7 @@ function renderGroups() {
         b.onclick = () => selectGroup(g.id);
         box.append(b);
     });
-}
-
-function renderGroupHead() {
-    const g = groups[activeGid];
-    if (!g || !me) return;
-    $('gh-icon').src = groupIcon(g);
-    $('gh-name').textContent = g.name;
-    $('gh-gear').hidden = g.ownerUid !== me.uid;
+    $('sb-manage').hidden = !isOwner();
 }
 
 function listenGroupMembers(gid) {
@@ -442,47 +451,34 @@ async function createGroup(name, icon) {
     return gid;
 }
 
-// ---------- Sidebar ----------
-function applySidebarState() {
-    let c = lsGet('sbCollapsed');
-    if (c === null) c = window.innerWidth < 800 ? '1' : '0';
-    $('sidebar').classList.toggle('collapsed', c === '1');
+// ---------- Groups menu (slides out from the left) ----------
+function setSidebar(open) {
+    $('chat-screen').classList.toggle('sb-open', open);
+    lsSet('sbOpen', open ? '1' : '0');
+    if (!open) $('sb-menu').hidden = true;
 }
-$('sb-toggle').onclick = () => {
-    const collapsed = $('sidebar').classList.toggle('collapsed');
-    lsSet('sbCollapsed', collapsed ? '1' : '0');
-};
+function applySidebarState() {
+    setSidebar(window.innerWidth >= 800 && lsGet('sbOpen') === '1');
+}
+$('sb-toggle').onclick = () => setSidebar(!$('chat-screen').classList.contains('sb-open'));
 $('sb-plus').onclick = () => { $('sb-menu').hidden = !$('sb-menu').hidden; };
-$('mk-group').onclick = () => { $('sb-menu').hidden = true; openGroupModal('create'); };
+$('mk-group').onclick = () => { $('sb-menu').hidden = true; openGroupModal(); };
 $('jn-group').onclick = () => { $('sb-menu').hidden = true; openJoinModal(); };
-$('es-create').onclick = () => openGroupModal('create');
+$('sb-manage').onclick = openManage;
+
+// ---------- Welcome page buttons ----------
+$('es-create').onclick = openGroupModal;
 $('es-join').onclick = openJoinModal;
-$('gh-gear').onclick = () => openGroupModal('edit');
+$('es-logout').onclick = doLogout;
 
-// ---------- Create / configure group window ----------
-let gmMode = 'create';
-let gmIcon = null;      // new icon picked in this window (null = unchanged)
+// ---------- Create group window ----------
+let gmIcon = null;      // icon picked in this window
 
-function openGroupModal(mode) {
-    gmMode = mode;
+function openGroupModal() {
     gmIcon = null;
     $('gm-msg').textContent = '';
-    const g = groups[activeGid];
-    if (mode === 'edit' && g && isOwner()) {
-        $('gm-title').textContent = 'Group Settings';
-        $('gm-name').value = g.name;
-        $('gm-icon').src = groupIcon(g);
-        $('gm-code').textContent = g.id.slice(0, 4) + '-' + g.id.slice(4);
-        $('gm-code-row').hidden = false;
-        $('gm-save').textContent = 'Save';
-    } else {
-        gmMode = 'create';
-        $('gm-title').textContent = 'Create Group';
-        $('gm-name').value = '';
-        $('gm-icon').src = letterIcon('?', 'new');
-        $('gm-code-row').hidden = true;
-        $('gm-save').textContent = 'Create';
-    }
+    $('gm-name').value = '';
+    $('gm-icon').src = letterIcon('?', 'new');
     $('group-modal').hidden = false;
     $('gm-name').focus();
 }
@@ -502,33 +498,20 @@ $('gm-icon-file').onchange = async () => {
     }
 };
 $('gm-name').oninput = () => {
-    if (!gmIcon && gmMode === 'create') $('gm-icon').src = letterIcon($('gm-name').value || '?', 'new');
+    if (!gmIcon) $('gm-icon').src = letterIcon($('gm-name').value || '?', 'new');
 };
 $('gm-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('gm-save').click(); } };
-$('gm-copy').onclick = async () => {
-    try {
-        await navigator.clipboard.writeText($('gm-code').textContent);
-        $('gm-copy').textContent = 'Copied!';
-        setTimeout(() => { $('gm-copy').textContent = 'Copy'; }, 1500);
-    } catch (_) { /* clipboard not available */ }
-};
 
 $('gm-save').onclick = async () => {
     const name = $('gm-name').value.trim();
     if (!name) { $('gm-msg').textContent = 'Enter a group name.'; return; }
     $('gm-save').disabled = true;
     try {
-        if (gmMode === 'create') {
-            pendingSelect = await createGroup(name, gmIcon);
-        } else {
-            const data = { name };
-            if (gmIcon) data.icon = gmIcon;
-            await groupRef(activeGid).update(data);
-        }
+        pendingSelect = await createGroup(name, gmIcon);
         $('group-modal').hidden = true;
     } catch (err) {
         $('gm-msg').textContent = err.code === 'permission-denied'
-            ? 'Not allowed. Make sure the new rules are published in Firebase.'
+            ? 'Not allowed. Make sure the rules are published in Firebase.'
             : err.message;
     } finally {
         $('gm-save').disabled = false;
@@ -566,6 +549,71 @@ $('jn-save').onclick = async () => {
     } finally {
         $('jn-save').disabled = false;
     }
+};
+
+// ---------- Manage group window (owner only, styled like Edit Profile) ----------
+async function saveGroupName() {
+    const g = groups[activeGid];
+    if (!g || !isOwner()) return;
+    const val = $('mg-name').value.trim();
+    if (!val) { $('mg-name').value = g.name; return; }
+    if (val === g.name) return;
+    try {
+        await groupRef(activeGid).update({ name: val });
+    } catch (err) {
+        alert(err.code === 'permission-denied'
+            ? 'Could not save the group name. Make sure the rules are published in Firebase.'
+            : err.message);
+        $('mg-name').value = g.name;
+    }
+}
+
+function openManage() {
+    const g = groups[activeGid];
+    if (!g || !isOwner()) return;
+    $('mg-name').value = g.name;
+    $('mg-icon').src = groupIcon(g);
+    $('mg-code').textContent = 'Code: ' + prettyCode(g.id);
+    $('mg-copy').textContent = 'Copy Invite Code';
+    $('manage-modal').hidden = false;
+    $('mg-name').focus();
+}
+
+async function closeManage() {
+    $('manage-modal').hidden = true;
+    await saveGroupName();
+}
+
+$('mg-close').onclick = closeManage;
+$('manage-modal').onclick = (e) => { if (e.target === $('manage-modal')) closeManage(); };
+$('mg-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('mg-name').blur(); } };
+$('mg-name').onchange = saveGroupName;
+
+// group icon (saves as soon as you pick one)
+$('mg-icon-btn').onclick = () => $('mg-icon-file').click();
+$('mg-icon-file').onchange = async () => {
+    const f = $('mg-icon-file').files[0];
+    $('mg-icon-file').value = '';
+    if (!f || !isOwner()) return;
+    try {
+        const data = await shrinkImage(f, 128, 50000);
+        await groupRef(activeGid).update({ icon: data });
+        $('mg-icon').src = data;
+    } catch (err) {
+        alert(err.code === 'permission-denied'
+            ? 'Could not save the icon. Make sure the rules are published in Firebase.'
+            : err.message);
+    }
+};
+
+$('mg-copy').onclick = async () => {
+    const g = groups[activeGid];
+    if (!g) return;
+    try {
+        await navigator.clipboard.writeText(prettyCode(g.id));
+        $('mg-copy').textContent = 'Copied!';
+        setTimeout(() => { $('mg-copy').textContent = 'Copy Invite Code'; }, 1500);
+    } catch (_) { /* clipboard not available */ }
 };
 
 // ---------- Messages ----------
@@ -847,7 +895,7 @@ async function saveDisplayName() {
         await db.collection('users').doc(me.uid).update({ displayName: val });
     } catch (err) {
         alert(err.code === 'permission-denied'
-            ? 'Could not save your name. Make sure the new rules are published in Firebase.'
+            ? 'Could not save your name. Make sure the rules are published in Firebase.'
             : err.message);
         $('pf-name').value = current;
     }
@@ -875,6 +923,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     reactPanel.hidden = true;
     if (!$('profile-modal').hidden) closeProfile();
+    else if (!$('manage-modal').hidden) closeManage();
     else if (!$('group-modal').hidden) $('group-modal').hidden = true;
     else if (!$('join-modal').hidden) $('join-modal').hidden = true;
 });
@@ -890,7 +939,7 @@ $('avatar-file').onchange = async () => {
         await db.collection('users').doc(me.uid).update({ avatar: data });
     } catch (err) {
         alert(err.code === 'permission-denied'
-            ? 'Could not save the picture. Make sure the new rules are published in Firebase.'
+            ? 'Could not save the picture. Make sure the rules are published in Firebase.'
             : err.message);
     }
 };
@@ -931,7 +980,7 @@ async function runCommand(text) {
         notice(`Kicked @${username}.`);
     } catch (err) {
         notice('Could not kick: ' + (err.code === 'permission-denied'
-            ? 'make sure the new rules are published in Firebase.' : err.message));
+            ? 'make sure the rules are published in Firebase.' : err.message));
     }
 }
 
@@ -971,9 +1020,12 @@ $('send-form').onsubmit = async (e) => {
     }
 };
 
-// ---------- Logout (button is inside the edit profile window) ----------
-$('pf-logout').onclick = async () => {
+// ---------- Logout (Edit Profile window, or the welcome page) ----------
+async function doLogout() {
     $('profile-modal').hidden = true;
+    $('manage-modal').hidden = true;
+    $('group-modal').hidden = true;
+    $('join-modal').hidden = true;
     if (stopMyGroups) stopMyGroups();
     Object.values(groupUnsubs).forEach((stop) => stop());
     if (stopMessages) stopMessages();
@@ -996,12 +1048,13 @@ $('pf-logout').onclick = async () => {
     $('messages').innerHTML = '';
     $('members').innerHTML = '';
     $('group-list').innerHTML = '';
-    $('empty-state').hidden = true;
     $('group-view').hidden = true;
+    $('welcome-screen').hidden = true;
     $('chat-screen').hidden = true;
     $('auth-screen').hidden = false;
     $('password').value = '';
-};
+}
+$('pf-logout').onclick = doLogout;
 
 // ---------- Auto-login if a session already exists ----------
 const stopAuthWatch = auth.onAuthStateChanged((user) => {
