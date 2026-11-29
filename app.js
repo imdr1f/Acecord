@@ -414,6 +414,7 @@ function selectGroup(gid) {
     if (!groups[gid]) return;
     if (gid === activeGid && stopMessages) { renderGroups(); return; }
     activeGid = gid;
+    clearReply();
     lsSet('lastGroup', gid);
     $('welcome-screen').hidden = true;
     $('group-view').hidden = false;
@@ -599,8 +600,9 @@ $('jn-save').onclick = async () => {
         batch.delete(inviteRef(code));
         batch.set(inviteRef(newCode), { gid });
         await batch.commit();
-        pendingSelect = gid;
-        $('join-modal').hidden = true;
+        lsSet('lastGroup', gid);            // open this group after the refresh
+        msg.textContent = 'Joined! Refreshing…';
+        location.reload();
     } catch (err) {
         msg.textContent = err.code === 'permission-denied'
             ? "That code doesn't work (it may have just been used). Ask for a fresh one."
@@ -855,6 +857,30 @@ function addMessage(mid, m, stick, index) {
     const col = document.createElement('div');
     col.className = 'msg-col';
 
+    // the message this one replies to (shown small, above the message)
+    if (m.replyTo) {
+        const q = document.createElement('div');
+        q.className = 'reply-quote';
+        q.title = 'Go to message';
+        const qn = document.createElement('span');
+        qn.className = 'rq-name';
+        qn.dataset.nameUid = m.replyTo.uid;
+        qn.dataset.fallback = m.replyTo.username;
+        qn.textContent = nameOf(m.replyTo.uid, m.replyTo.username);
+        const qt = document.createElement('span');
+        qt.className = 'rq-text';
+        qt.textContent = m.replyTo.text;
+        q.append(qn, qt);
+        q.onclick = () => {
+            const target = findRow(m.replyTo.mid);
+            if (!target) return;
+            target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            target.classList.add('flash');
+            setTimeout(() => target.classList.remove('flash'), 1500);
+        };
+        col.append(q);
+    }
+
     const head = document.createElement('div');
     head.className = 'msg-head';
     const name = document.createElement('span');
@@ -896,6 +922,17 @@ function addMessage(mid, m, stick, index) {
     // hover tools: add reaction (everyone), delete (group owner only)
     const tools = document.createElement('div');
     tools.className = 'msg-tools';
+    const rp = document.createElement('button');
+    rp.type = 'button';
+    rp.title = 'Reply';
+    rp.append(toolIcon('icon-reply.svg'));
+    rp.onclick = () => startReply({
+        mid,
+        uid: m.uid,
+        username: m.username,
+        text: m.text ? m.text.slice(0, 120) : '[image]',
+    });
+    tools.append(rp);
     const rb = document.createElement('button');
     rb.type = 'button';
     rb.className = 'react-btn';
@@ -948,9 +985,26 @@ async function deleteMessage(mid) {
     }
 }
 
+// ---------- Replies ----------
+let replyingTo = null;     // { mid, uid, username, text } of the message you're answering
+
+function startReply(r) {
+    replyingTo = r;
+    $('replying-text').textContent = 'Replying to ' + nameOf(r.uid, r.username) + ': ' + r.text;
+    $('replying').hidden = false;
+    $('text').focus();
+}
+
+function clearReply() {
+    replyingTo = null;
+    $('replying').hidden = true;
+}
+$('replying-x').onclick = clearReply;
+
 // ---------- @mention notifications ----------
 // Every group you're in is watched for new messages that contain @yourname.
 // (This works while the site is open in a tab. A closed tab can't be notified without a server.)
+const repliesToMe = (m) => !!me && !!m.replyTo && m.replyTo.uid === me.uid;
 const mentionsMe = (text) => !!me && !!text
     && new RegExp('(^|[^A-Za-z0-9_])@' + me.username + '(?![A-Za-z0-9_])', 'i').test(text);
 
@@ -965,7 +1019,7 @@ function watchMentions(gid) {
                 if (ch.type !== 'added') return;
                 const m = ch.doc.data({ serverTimestamps: 'estimate' });
                 if (!m.createdAt || Date.now() - m.createdAt.toMillis() > 60000) return;
-                if (!me || m.uid === me.uid || !mentionsMe(m.text)) return;
+                if (!me || m.uid === me.uid || !(mentionsMe(m.text) || repliesToMe(m))) return;
                 notifyMention(gid, m);
             });
         }, () => { delete notifUnsubs[gid]; });
@@ -998,10 +1052,11 @@ function showToast(text, onClick) {
 function notifyMention(gid, m) {
     playMentionSound();
     const g = groups[gid];
-    const title = nameOf(m.uid, m.username) + ' mentioned you in ' + (g ? g.name : 'a group');
+    const verb = repliesToMe(m) && !mentionsMe(m.text) ? ' replied to you in ' : ' mentioned you in ';
+    const title = nameOf(m.uid, m.username) + verb + (g ? g.name : 'a group');
     if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
         try {
-            const n = new Notification(title, { body: (m.text || '').slice(0, 140), tag: 'acecord-' + gid });
+            const n = new Notification(title, { body: (m.text || '[image]').slice(0, 140), tag: 'acecord-' + gid });
             n.onclick = () => { window.focus(); selectGroup(gid); n.close(); };
         } catch (_) { /* some phones don't allow this */ }
     } else if (gid !== activeGid) {
@@ -1476,6 +1531,7 @@ document.addEventListener('keydown', (e) => {
     else if (!$('manage-modal').hidden) closeManage();
     else if (!$('group-modal').hidden) $('group-modal').hidden = true;
     else if (!$('join-modal').hidden) $('join-modal').hidden = true;
+    else if (replyingTo) clearReply();
 });
 
 // ---------- Sending + commands ----------
@@ -1531,8 +1587,10 @@ $('send-form').onsubmit = async (e) => {
         return;
     }
 
+    const reply = replyingTo;
     $('text').value = '';
     clearPending();
+    clearReply();
 
     const msg = {
         uid: me.uid,
@@ -1542,6 +1600,7 @@ $('send-form').onsubmit = async (e) => {
         createdAt: serverTime(),
     };
     if (image) msg.image = image;
+    if (reply) msg.replyTo = reply;
 
     try {
         await groupRef(activeGid).collection('messages').add(msg);
@@ -1549,6 +1608,7 @@ $('send-form').onsubmit = async (e) => {
         list.scrollTop = list.scrollHeight;
     } catch (err) {
         $('text').value = text;                 // put it back so nothing is lost
+        if (reply) startReply(reply);
         if (image) setPending(image);
         alert('Could not send: ' + err.message);
     }

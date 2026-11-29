@@ -953,3 +953,36 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .up-label { align-self: stretch; margin-top: 16px; padding-top: 10px; border-top: 1px solid rgba(167, 123, 255, 0.4); font-weight: 700; letter-spacing: 1px; font-size: 12px; text-transform: uppercase; color: #c9a3ff; }
 .up-bio { align-self: stretch; font-weight: 500; font-size: 15px; line-height: 1.45; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
 .up-bio.empty { color: #b9a0e8; font-style: italic; }
+
+/* ---------- Replies ---------- */
+.reply-quote {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    margin-bottom: 2px;
+    font-size: 11px;
+    line-height: 1.3;
+    color: #c9b3ff;
+    opacity: 0.85;
+    cursor: pointer;
+}
+.reply-quote::before { content: '\21AA'; color: #8f5bff; }
+.reply-quote:hover { opacity: 1; }
+.rq-name { flex: none; font-weight: 700; color: #b57bff; }
+.rq-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message.flash { animation: msgFlash 1.5s ease-out; }
+@keyframes msgFlash { 0%, 55% { background: rgba(255, 217, 120, 0.25); } 100% { background: transparent; } }
+
+#replying {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+    padding: 6px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 13px;
+    color: #c9b3ff;
+}
+#replying-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
