@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Acecord</title>
-    <link rel="icon" type="image/x-icon" href="flavicon.ico">
+    <link rel="icon" type="image/x-icon" href="favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Anton&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -106,6 +106,8 @@
                     <button id="pending-x" type="button" class="link">Remove</button>
                 </div>
 
+                <div id="typing"></div>
+
                 <form id="send-form">
                     <div class="plus-wrap">
                         <button id="plus-btn" type="button" class="pill plus">+</button>
@@ -114,7 +116,12 @@
                         </div>
                     </div>
 
-                    <input id="text" maxlength="1000" autocomplete="off">
+                    <div class="text-wrap">
+                        <input id="text" maxlength="1000" autocomplete="off">
+                        <button id="send-btn" type="submit" class="send-btn" aria-label="Send message" title="Send">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+                        </button>
+                    </div>
 
                     <div class="emoji-wrap">
                         <button id="emoji-btn" type="button" class="pill face">🙂</button>
@@ -309,6 +316,20 @@
     </div>
 </div>
 
+<!-- Picture cropper (profile pictures and group icons) -->
+<div id="crop-modal" class="overlay" hidden>
+    <div class="dialog crop-dialog">
+        <h2>Adjust Picture</h2>
+        <canvas id="crop-canvas" width="280" height="280"></canvas>
+        <input id="crop-zoom" type="range" min="1" max="4" step="0.01" value="1" aria-label="Zoom">
+        <p class="crop-hint">Drag to move it, use the slider or scroll to zoom.</p>
+        <div class="crop-actions">
+            <button id="crop-cancel" type="button" class="st-ghost">Cancel</button>
+            <button id="crop-save" type="button" class="st-save">Save</button>
+        </div>
+    </div>
+</div>
+
 <!-- Reaction picker -->
 <div id="react-panel" hidden></div>
 
@@ -317,4 +338,4 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="app.js"></script>
 </body>
-</html>
+</html>

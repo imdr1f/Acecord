@@ -1106,3 +1106,87 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .message.system-msg { justify-content: center; padding: 6px; }
 .message.system-msg:hover { background: none; }
 .system-text { font-family: var(--font); font-size: 13px; font-style: italic; color: #a58bd6; text-align: center; overflow-wrap: anywhere; }
+
+/* ---------- typing indicator ---------- */
+#typing {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: 22px;
+    margin-top: 6px;
+    padding: 0 14px;
+    font-family: var(--font);
+    font-size: 13px;
+    color: #cfc2ee;
+}
+#typing strong { font-weight: 700; }
+.typing-dots { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; }
+.typing-dots i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: typingWave 1.1s infinite ease-in-out;
+}
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typingWave {
+    0%, 60%, 100% { transform: scale(0.55); opacity: 0.6; }
+    30% { transform: scale(1.35); opacity: 1; }
+}
+
+/* ---------- send button inside the message bar ---------- */
+.text-wrap { position: relative; flex: 1; min-width: 0; }
+.text-wrap #text { width: 100%; box-sizing: border-box; padding: 0 64px 0 22px; }
+.send-btn {
+    position: absolute;
+    right: 7px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 38px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: #6a10f0;
+    color: #fff;
+    cursor: pointer;
+}
+.send-btn:hover { filter: brightness(1.2); }
+
+/* ---------- picture cropper ---------- */
+.crop-dialog { align-items: center; }
+.crop-dialog h2 { align-self: flex-start; }
+#crop-canvas {
+    width: 280px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    border-radius: 16px;
+    background: #fff;
+    cursor: grab;
+    touch-action: none;
+}
+#crop-canvas:active { cursor: grabbing; }
+#crop-zoom { width: 280px; max-width: 100%; accent-color: #8f3dff; }
+.crop-hint { margin: 0; font-family: var(--font); font-size: 13px; color: #c9b3ff; text-align: center; }
+.crop-actions { display: flex; gap: 10px; align-self: stretch; justify-content: flex-end; }
+
+/* ---------- messages from the same person stack under one name + picture ---------- */
+.message.grouped { margin-top: -6px; }
+.message.grouped .avatar { height: 0; visibility: hidden; }
+.message.grouped .msg-head { display: none; }
+.gtime { display: none; }
+.message.grouped:hover .gtime {
+    display: block;
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    width: 38px;
+    text-align: center;
+    font-family: var(--font);
+    font-size: 10px;
+    color: #7a3fc0;
+}

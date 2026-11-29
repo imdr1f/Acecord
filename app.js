@@ -423,6 +423,8 @@ function selectGroup(gid) {
     updateGroupUi();
     listenMessages(gid);
     listenGroupMembers(gid);
+    clearTyping();
+    listenTyping(gid);
     if (window.innerWidth < 800) setSidebar(false);
 }
 
@@ -431,6 +433,8 @@ function stopGroupListeners() {
     if (stopMembers) stopMembers();
     stopMessages = null;
     stopMembers = null;
+    clearTyping();
+    stopTypingListener();
     membersOfActive = new Set();
     $('messages').innerHTML = '';
     renderMembers();
@@ -537,7 +541,9 @@ $('gm-icon-file').onchange = async () => {
     $('gm-icon-file').value = '';
     if (!f) return;
     try {
-        gmIcon = await shrinkImage(f, 128, 50000);
+        const data = await cropImage(f, 50000);
+        if (!data) return;
+        gmIcon = data;
         $('gm-icon').src = gmIcon;
     } catch (err) {
         $('gm-msg').textContent = err.message;
@@ -683,7 +689,8 @@ $('mg-icon-file').onchange = async () => {
     $('mg-icon-file').value = '';
     if (!f || !isOwner()) return;
     try {
-        const data = await shrinkImage(f, 128, 50000);
+        const data = await cropImage(f, 50000);
+        if (!data) return;
         await groupRef(activeGid).update({ icon: data });
         $('mg-icon').src = data;
     } catch (err) {
@@ -882,8 +889,12 @@ function addMessage(mid, m, stick, index) {
         row.append(note);
         const sysList = $('messages');
         sysList.insertBefore(row, sysList.children[index] || null);
+        regroup(row.nextElementSibling);
         return;
     }
+
+    row.dataset.uid = m.uid;
+    row._reply = !!m.replyTo;
 
     const av = document.createElement('img');
     av.className = 'avatar';
@@ -1014,7 +1025,12 @@ function addMessage(mid, m, stick, index) {
         tools.append(del);
     }
 
-    row.append(av, col, tools);
+    // small time shown in the picture's place when you hover a stacked message
+    const gt = document.createElement('span');
+    gt.className = 'gtime';
+    gt.textContent = time.textContent;
+
+    row.append(av, col, tools, gt);
     renderReactions(row);
 
     // on touch screens there is no hover: tap a message to show its tools
@@ -1027,6 +1043,21 @@ function addMessage(mid, m, stick, index) {
 
     const list = $('messages');
     list.insertBefore(row, list.children[index] || null);
+    regroup(row);
+    regroup(row.nextElementSibling);
+}
+
+// Discord-style stacking: a message straight after another one from the same person drops its
+// name + picture (it is still its own message). Someone else's message, a system line or a reply
+// in between brings the name + picture back.
+function regroup(row) {
+    if (!row || row.classList.contains('system-msg')) return;
+    const prev = row.previousElementSibling;
+    const stacked = !!prev
+        && !prev.classList.contains('system-msg')
+        && prev.dataset.uid === row.dataset.uid
+        && !row._reply;
+    row.classList.toggle('grouped', stacked);
 }
 
 function updateMessage(mid, m) {
@@ -1131,7 +1162,10 @@ function startEdit(mid) {
 
 function removeMessage(mid) {
     const row = findRow(mid);
-    if (row) row.remove();
+    if (!row) return;
+    const next = row.nextElementSibling;
+    row.remove();
+    regroup(next);
 }
 
 async function deleteMessage(mid) {
@@ -1545,6 +1579,114 @@ async function shrinkImage(file, maxSide, maxChars) {
     throw new Error('That image is too big. Try a smaller one.');
 }
 
+// ---------- Picture cropper (profile pictures + group icons) ----------
+// Lets the person drag + zoom the picture inside a square before it is saved.
+let cropCancel = null;
+
+async function cropImage(file, maxChars) {
+    if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error('Only .png and .jpeg files are allowed.');
+    const img = await loadImage(file);
+
+    return new Promise((resolve) => {
+        const modal = $('crop-modal');
+        const canvas = $('crop-canvas');
+        const slider = $('crop-zoom');
+        const ctx = canvas.getContext('2d');
+        const S = canvas.width;
+        const base = Math.max(S / img.width, S / img.height);    // smallest size that still fills the square
+        let zoom = 1;
+        let x = (S - img.width * base) / 2;
+        let y = (S - img.height * base) / 2;
+        let drag = null;
+
+        const scale = () => base * zoom;
+        const clamp = () => {
+            x = Math.min(0, Math.max(S - img.width * scale(), x));
+            y = Math.min(0, Math.max(S - img.height * scale(), y));
+        };
+        const render = (c, size) => {
+            const k = size / S;
+            c.fillStyle = '#fff';
+            c.fillRect(0, 0, size, size);
+            c.drawImage(img, x * k, y * k, img.width * scale() * k, img.height * scale() * k);
+        };
+        const paint = () => {
+            render(ctx, S);
+            // darken everything outside the circle (pictures are shown round)
+            ctx.save();
+            ctx.fillStyle = 'rgba(8, 0, 24, 0.62)';
+            ctx.beginPath();
+            ctx.rect(0, 0, S, S);
+            ctx.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2, true);
+            ctx.fill('evenodd');
+            ctx.restore();
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2);
+            ctx.stroke();
+        };
+        const setZoom = (z) => {
+            z = Math.min(4, Math.max(1, z));
+            const cx = (S / 2 - x) / scale();       // keep the middle of the square where it is
+            const cy = (S / 2 - y) / scale();
+            zoom = z;
+            x = S / 2 - cx * scale();
+            y = S / 2 - cy * scale();
+            clamp();
+            slider.value = String(zoom);
+            paint();
+        };
+        const exportImage = () => {
+            for (const size of [256, 192, 128]) {
+                const c = document.createElement('canvas');
+                c.width = size;
+                c.height = size;
+                render(c.getContext('2d'), size);
+                for (const q of [0.9, 0.8, 0.7, 0.6]) {
+                    const data = c.toDataURL('image/jpeg', q);
+                    if (data.length <= maxChars) return data;
+                }
+            }
+            throw new Error('That image is too big. Try a smaller one.');
+        };
+        const finish = (value) => {
+            modal.hidden = true;
+            cropCancel = null;
+            resolve(value);
+        };
+
+        canvas.onpointerdown = (e) => {
+            canvas.setPointerCapture(e.pointerId);
+            drag = { px: e.clientX, py: e.clientY, x, y };
+        };
+        canvas.onpointermove = (e) => {
+            if (!drag) return;
+            const k = S / canvas.getBoundingClientRect().width;
+            x = drag.x + (e.clientX - drag.px) * k;
+            y = drag.y + (e.clientY - drag.py) * k;
+            clamp();
+            paint();
+        };
+        canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
+        canvas.onwheel = (e) => {
+            e.preventDefault();
+            setZoom(zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
+        };
+        slider.oninput = () => setZoom(parseFloat(slider.value));
+        $('crop-cancel').onclick = () => finish(null);
+        $('crop-save').onclick = () => {
+            try { finish(exportImage()); }
+            catch (err) { alert(err.message); }
+        };
+
+        cropCancel = () => finish(null);
+        slider.value = '1';
+        modal.hidden = false;
+        paint();
+    });
+}
+
 function setPending(data) {
     clearPendingFile();
     pendingImage = data;
@@ -1775,7 +1917,8 @@ $('avatar-file').onchange = async () => {
     $('avatar-file').value = '';
     if (!f) return;
     try {
-        const data = await shrinkImage(f, 128, 50000);
+        const data = await cropImage(f, 50000);
+        if (!data) return;
         await db.collection('users').doc(me.uid).update({ avatar: data });
     } catch (err) {
         alert(err.code === 'permission-denied'
@@ -1922,6 +2065,7 @@ $('st-pass-form').onsubmit = async (e) => {
 
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (cropCancel) { cropCancel(); return; }
     reactPanel.hidden = true;
     if (!$('user-modal').hidden) closeUserProfile();
     else if (!$('settings-modal').hidden) closeSettings();
@@ -1931,6 +2075,98 @@ document.addEventListener('keydown', (e) => {
     else if (!$('join-modal').hidden) $('join-modal').hidden = true;
     else if (replyingTo) clearReply();
 });
+
+// ---------- Typing indicator ----------
+// While you type, a tiny "typing" document (yours only) is refreshed every few seconds. Everybody
+// else in the group listens to those documents and shows who is typing above the message bar.
+const TYPING_REFRESH_MS = 3000;   // how often your "typing" marker is refreshed while you keep typing
+const TYPING_SHOW_MS = 5000;      // somebody counts as typing for this long after their last update
+let typingUnsub = null;
+let typingUsers = {};             // uid -> { username, until }
+let typingTick = null;
+let typingGid = null;             // the group where our own marker currently is
+let typingSentAt = 0;
+let typingIdleTimer = null;
+
+const typingDoc = (gid) => groupRef(gid).collection('typing').doc(me.uid);
+
+function listenTyping(gid) {
+    stopTypingListener();
+    typingUsers = {};
+    renderTyping();
+    typingUnsub = groupRef(gid).collection('typing').onSnapshot((snap) => {
+        const now = Date.now();
+        snap.docChanges().forEach((ch) => {
+            const uid = ch.doc.id;
+            if (!me || uid === me.uid) return;
+            if (ch.type === 'removed') { delete typingUsers[uid]; return; }
+            const d = ch.doc.data({ serverTimestamps: 'estimate' });
+            const at = d.at ? d.at.toMillis() : now;
+            if (now - at > TYPING_SHOW_MS + 3000) { delete typingUsers[uid]; return; }   // old leftover
+            typingUsers[uid] = { username: d.username, until: now + TYPING_SHOW_MS };
+        });
+        renderTyping();
+    }, (err) => console.error('Typing listener failed:', err));
+    typingTick = setInterval(renderTyping, 1000);   // lets people drop off when they stop typing
+}
+
+function stopTypingListener() {
+    if (typingUnsub) { typingUnsub(); typingUnsub = null; }
+    clearInterval(typingTick);
+    typingTick = null;
+    typingUsers = {};
+    renderTyping();
+}
+
+function renderTyping() {
+    const box = $('typing');
+    const now = Date.now();
+    Object.keys(typingUsers).forEach((uid) => { if (typingUsers[uid].until < now) delete typingUsers[uid]; });
+    const names = Object.keys(typingUsers).map((uid) => nameOf(uid, typingUsers[uid].username));
+
+    let label = '';
+    if (names.length === 1) label = names[0] + ' is typing';
+    else if (names.length === 2) label = names[0] + ' and ' + names[1] + ' are typing';
+    else if (names.length >= 3) label = 'Several people are typing';
+
+    if (box._label === label) return;      // unchanged: leave the animation running
+    box._label = label;
+    box.replaceChildren();
+    if (!label) return;
+    const strong = document.createElement('strong');
+    strong.textContent = label;
+    const dots = document.createElement('span');
+    dots.className = 'typing-dots';
+    dots.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+    strong.append(dots);
+    box.append(strong);
+}
+
+function typingPing() {
+    if (!me || !activeGid) return;
+    const v = $('text').value;
+    clearTimeout(typingIdleTimer);
+    if (!v.trim() || v.startsWith('/')) { clearTyping(); return; }
+    typingIdleTimer = setTimeout(clearTyping, TYPING_SHOW_MS);
+    const now = Date.now();
+    if (typingGid === activeGid && now - typingSentAt < TYPING_REFRESH_MS) return;
+    typingGid = activeGid;
+    typingSentAt = now;
+    typingDoc(activeGid).set({ username: me.username, at: serverTime() }).catch(() => {});
+}
+
+function clearTyping() {
+    clearTimeout(typingIdleTimer);
+    const gid = typingGid;
+    typingGid = null;
+    typingSentAt = 0;
+    if (gid && me) typingDoc(gid).delete().catch(() => {});
+}
+
+$('text').addEventListener('input', typingPing);
+window.addEventListener('pagehide', clearTyping);
+// keep the cursor in the message box when the send button is pressed
+$('send-btn').addEventListener('mousedown', (e) => e.preventDefault());
 
 // ---------- Sending + commands ----------
 let noticeTimer = null;
@@ -1984,6 +2220,7 @@ async function leaveGroup() {
         return;
     }
     if (!confirm(`Leave "${g.name}"?`)) return;
+    clearTyping();
 
     let leaveMsg = null;
     try {
@@ -2017,6 +2254,7 @@ $('send-form').onsubmit = async (e) => {
     const image = pendingImage;
     const file = pendingFile;
     if (!text && !image && !file) return;
+    clearTyping();
 
     if (text.startsWith('/') && !image && !file) {
         $('text').value = '';
@@ -2082,6 +2320,8 @@ async function doLogout() {
     $('group-modal').hidden = true;
     $('join-modal').hidden = true;
     closeEditors();
+    clearTyping();
+    stopTypingListener();
     if (stopMyGroups) stopMyGroups();
     Object.values(groupUnsubs).forEach((stop) => stop());
     Object.values(notifUnsubs).forEach((stop) => stop());
