@@ -6,7 +6,7 @@
     <title>Acecord</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Anton&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -212,8 +212,32 @@
                 <input id="pf-name" maxlength="32" placeholder="Display name" autocomplete="off">
                 <div id="pf-username" class="pf-username"></div>
             </div>
+
+            <div class="pf-extra">
+                <label class="pf-label" for="pf-bio">Bio</label>
+                <textarea id="pf-bio" maxlength="500" rows="4" placeholder="Tell people about yourself"></textarea>
+                <div id="pf-bio-count" class="pf-count">0/500</div>
+
+                <div class="pf-label">Profile Effect</div>
+                <div id="pf-effects" class="pf-effects"></div>
+            </div>
         </div>
         <button id="pf-logout" type="button" class="pf-logout">Log Out</button>
+    </div>
+</div>
+
+<!-- Someone's profile (click a name) -->
+<div id="user-modal" class="overlay" hidden>
+    <div class="modal-wrap up-wrap">
+        <div class="up-card">
+            <img id="up-fx" class="up-fx" alt="" hidden>
+            <button id="up-close" type="button" class="pf-x" aria-label="Close">X</button>
+            <img id="up-avatar" class="avatar up-avatar" alt="">
+            <div id="up-name" class="up-name"></div>
+            <div id="up-username" class="up-username"></div>
+            <div class="up-label">Bio</div>
+            <div id="up-bio" class="up-bio"></div>
+        </div>
     </div>
 </div>
 

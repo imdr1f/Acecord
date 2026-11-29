@@ -187,6 +187,13 @@ let notifUnsubs = {};          // gid -> stop listening for @mentions
 const quietDrop = new Set();   // groups we deleted ourselves (no "you were removed" alert)
 const migrating = new Set();   // old groups that are being given an invite code
 
+// Profile effects (the picture files sit next to index.html)
+const EFFECTS = {
+    blackhole: { name: 'Blackhole Profile Effect', gif: 'pf-effect_1.gif', thumb: 'pf-effect_1-thumb.png' },
+    galaxy:    { name: 'Galaxy Profile Effect',    gif: 'pf-effect_2.gif', thumb: 'pf-effect_2-thumb.png' },
+};
+let viewingUid = null;         // whose profile pop-up is open
+
 const avatarOf = (uid) => (usersById[uid] && usersById[uid].avatar) || DEFAULT_AVATAR;
 const nameOf = (uid, fallback) => {
     const u = usersById[uid];
@@ -266,6 +273,8 @@ function listenUsers() {
         renderMembers();
         refreshNames();
         refreshAvatars();
+        if (!$('user-modal').hidden) renderUserProfile();
+        if (!$('profile-modal').hidden) refreshProfileExtras();
     }, (err) => console.error('Users listener failed:', err));
 }
 
@@ -283,6 +292,8 @@ function renderMembers() {
     people.forEach((u) => {
         const row = document.createElement('div');
         row.className = 'member';
+        row.title = 'View profile';
+        row.onclick = () => openUserProfile(u.uid);
 
         const img = document.createElement('img');
         img.className = 'avatar';
@@ -850,6 +861,8 @@ function addMessage(mid, m, stick, index) {
     name.className = 'msg-name';
     name.dataset.nameUid = m.uid;
     name.dataset.fallback = m.username;
+    name.title = 'View profile';
+    name.onclick = () => openUserProfile(m.uid);
     name.textContent = nameOf(m.uid, m.username);
     const time = document.createElement('span');
     time.className = 'msg-time';
@@ -905,7 +918,7 @@ function addMessage(mid, m, stick, index) {
     // on touch screens there is no hover: tap a message to show its tools
     if (window.matchMedia('(hover: none)').matches) {
         row.onclick = (e) => {
-            if (e.target.closest('button, .msg-img')) return;
+            if (e.target.closest('button, .msg-img, .msg-name')) return;
             row.classList.toggle('tools');
         };
     }
@@ -1145,6 +1158,46 @@ $('file').onchange = async () => {
 };
 $('pending-x').onclick = clearPending;
 
+// ---------- Someone's profile pop-up ----------
+function openUserProfile(uid) {
+    if (!usersById[uid]) return;
+    viewingUid = uid;
+    renderUserProfile();
+    $('user-modal').hidden = false;
+}
+
+function closeUserProfile() {
+    $('user-modal').hidden = true;
+    viewingUid = null;
+    $('up-fx').removeAttribute('src');
+}
+
+function renderUserProfile() {
+    const u = usersById[viewingUid];
+    if (!u) { closeUserProfile(); return; }
+    const src = u.avatar || DEFAULT_AVATAR;
+    if ($('up-avatar').getAttribute('src') !== src) $('up-avatar').src = src;
+    $('up-name').textContent = u.displayName || u.username;
+    $('up-username').textContent = '@' + u.username;
+    const bio = $('up-bio');
+    bio.textContent = u.bio || 'No bio yet.';
+    bio.classList.toggle('empty', !u.bio);
+
+    const fx = EFFECTS[u.effect];
+    const img = $('up-fx');
+    if (fx) {
+        if (img.getAttribute('src') !== fx.gif) img.src = fx.gif;
+        img.alt = fx.name;
+        img.hidden = false;
+    } else {
+        img.hidden = true;
+        img.removeAttribute('src');
+    }
+}
+
+$('up-close').onclick = closeUserProfile;
+$('user-modal').onclick = (e) => { if (e.target === $('user-modal')) closeUserProfile(); };
+
 // ---------- Edit profile window ----------
 async function saveDisplayName() {
     if (!me) return;
@@ -1162,9 +1215,90 @@ async function saveDisplayName() {
     }
 }
 
+// Bio (max 500 characters)
+const myBio = () => (usersById[me.uid] && usersById[me.uid].bio) || '';
+
+async function saveBio() {
+    if (!me) return;
+    const val = $('pf-bio').value.trim().slice(0, 500);
+    if (val === myBio()) return;
+    try {
+        await db.collection('users').doc(me.uid).update({ bio: val });
+    } catch (err) {
+        alert(err.code === 'permission-denied'
+            ? 'Could not save your bio. Make sure the new rules are published in Firebase.'
+            : err.message);
+        $('pf-bio').value = myBio();
+        updateBioCount();
+    }
+}
+
+function updateBioCount() {
+    $('pf-bio-count').textContent = $('pf-bio').value.length + '/500';
+}
+$('pf-bio').oninput = updateBioCount;
+$('pf-bio').onchange = saveBio;
+
+// Profile effects: pick one (or None) and it saves straight away
+function buildEffectPicker() {
+    const box = $('pf-effects');
+    box.innerHTML = '';
+    const options = [['', 'None', null], ...Object.entries(EFFECTS).map(([id, fx]) => [id, fx.name, fx.thumb])];
+    options.forEach(([id, label, thumb]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fx-opt';
+        b.dataset.fx = id;
+        b.title = label;
+        if (thumb) {
+            const img = document.createElement('img');
+            img.src = thumb;
+            img.alt = '';
+            b.append(img);
+        } else {
+            const none = document.createElement('span');
+            none.className = 'fx-none';
+            none.textContent = '⊘';
+            b.append(none);
+        }
+        const text = document.createElement('span');
+        text.textContent = label;
+        b.append(text);
+        b.onclick = () => chooseEffect(id);
+        box.append(b);
+    });
+}
+buildEffectPicker();
+
+function markEffect(id) {
+    $('pf-effects').querySelectorAll('.fx-opt').forEach((b) => {
+        b.classList.toggle('on', b.dataset.fx === id);
+    });
+}
+
+async function chooseEffect(id) {
+    markEffect(id);
+    try {
+        await db.collection('users').doc(me.uid).update({ effect: id });
+    } catch (err) {
+        markEffect((usersById[me.uid] && usersById[me.uid].effect) || '');
+        alert(err.code === 'permission-denied'
+            ? 'Could not save the effect. Make sure the new rules are published in Firebase.'
+            : err.message);
+    }
+}
+
+// keeps the picker in step with the saved profile
+function refreshProfileExtras() {
+    markEffect((usersById[me.uid] && usersById[me.uid].effect) || '');
+}
+
 function openProfile() {
     if (!me) return;
     $('pf-name').value = nameOf(me.uid, me.username);
+    $('pf-bio').value = myBio();
+    updateBioCount();
+    refreshProfileExtras();
     $('profile-modal').hidden = false;
     $('pf-name').focus();
 }
@@ -1172,6 +1306,7 @@ function openProfile() {
 async function closeProfile() {
     $('profile-modal').hidden = true;
     await saveDisplayName();
+    await saveBio();
 }
 
 $('edit-profile').onclick = openProfile;
@@ -1335,7 +1470,8 @@ $('st-pass-form').onsubmit = async (e) => {
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     reactPanel.hidden = true;
-    if (!$('settings-modal').hidden) closeSettings();
+    if (!$('user-modal').hidden) closeUserProfile();
+    else if (!$('settings-modal').hidden) closeSettings();
     else if (!$('profile-modal').hidden) closeProfile();
     else if (!$('manage-modal').hidden) closeManage();
     else if (!$('group-modal').hidden) $('group-modal').hidden = true;
@@ -1421,6 +1557,8 @@ $('send-form').onsubmit = async (e) => {
 // ---------- Logout (Edit Profile window, or the welcome page) ----------
 async function doLogout() {
     $('profile-modal').hidden = true;
+    $('user-modal').hidden = true;
+    viewingUid = null;
     $('settings-modal').hidden = true;
     $('manage-modal').hidden = true;
     $('group-modal').hidden = true;

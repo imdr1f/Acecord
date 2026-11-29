@@ -1,10 +1,12 @@
+:root { --font: 'gg sans', 'Noto Sans', system-ui, sans-serif; }
 * { box-sizing: border-box; }
+button, input, textarea, select { font-family: inherit; }
 [hidden] { display: none !important; }
 
 body {
     margin: 0;
     min-height: 100vh;
-    font-family: system-ui, sans-serif;
+    font-family: var(--font);
     color: #eee;
     background: linear-gradient(160deg, #4b0090 0%, #2c0066 60%, #25004f 100%);
     background-attachment: fixed;
@@ -73,10 +75,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 
 .card label {
     margin: 0 0 4px 6px;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 18px;
+    font-size: 15px;
     letter-spacing: 0.5px;
     color: #6a10f0;
 }
@@ -104,10 +106,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 28px;
     background: #5b00c8;
     color: #1d0048;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 28px;
+    font-size: 24px;
     cursor: pointer;
 }
 .card button.big { font-size: 34px; }
@@ -148,10 +150,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 30px;
     background: #5c00c4;
     color: #a77bff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 40px;
+    font-size: 34px;
     cursor: pointer;
 }
 .wbtn:hover { filter: brightness(1.2); }
@@ -268,10 +270,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 16px;
     background: none;
     color: #7a20ff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 20px;
+    font-size: 17px;
     cursor: pointer;
 }
 .mg-btn:hover { background: rgba(122, 32, 255, 0.2); }
@@ -296,10 +298,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     background: none;
     color: #fff;
     text-align: left;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 18px;
+    font-size: 15px;
     cursor: pointer;
 }
 .group-item img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex: none; }
@@ -351,9 +353,9 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .message:hover { background: rgba(255, 255, 255, 0.04); }
 .msg-col { min-width: 0; }
 .msg-head { display: flex; align-items: baseline; gap: 12px; }
-.msg-name { font-family: 'Oswald', sans-serif; font-weight: 600; font-variant: small-caps; font-size: 22px; color: #b57bff; }
-.msg-time { font-family: 'Oswald', sans-serif; font-size: 14px; color: #7a3fc0; }
-.msg-text { margin-top: 2px; font-family: 'Oswald', sans-serif; font-weight: 500; font-size: 18px; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-name { font-family: var(--font); font-weight: 600; font-variant: small-caps; font-size: 19px; color: #b57bff; }
+.msg-time { font-family: var(--font); font-size: 12px; color: #7a3fc0; }
+.msg-text { margin-top: 2px; font-family: var(--font); font-weight: 500; font-size: 15px; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-img { display: block; margin-top: 6px; max-width: 320px; max-height: 320px; border-radius: 12px; cursor: zoom-in; }
 .msg-img.big { max-width: 100%; max-height: 70vh; cursor: zoom-out; }
 
@@ -391,9 +393,9 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 18px;
     background: #2a0a66;
     color: #fff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
-    font-size: 18px;
+    font-size: 15px;
     text-align: left;
     cursor: pointer;
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
@@ -407,8 +409,8 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 14px;
     background: #2a0a66;
     color: #fff;
-    font-family: 'Oswald', sans-serif;
-    font-size: 15px;
+    font-family: var(--font);
+    font-size: 13px;
     cursor: pointer;
 }
 .chip:hover { filter: brightness(1.25); }
@@ -429,7 +431,7 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 #react-panel button { padding: 4px; border: 0; border-radius: 8px; background: none; font-size: 22px; cursor: pointer; }
 #react-panel button:hover { background: #3b1a8a; }
 
-#notice { padding: 6px 12px; color: #b57bff; font-family: 'Oswald', sans-serif; font-size: 15px; }
+#notice { padding: 6px 12px; color: #b57bff; font-family: var(--font); font-size: 13px; }
 #notice:empty { display: none; }
 
 /* attached image preview */
@@ -496,8 +498,8 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     background: none;
     color: #fff;
     text-align: left;
-    font-family: 'Oswald', sans-serif;
-    font-size: 16px;
+    font-family: var(--font);
+    font-size: 14px;
     cursor: pointer;
 }
 .menu-item:hover { background: #3b1a8a; }
@@ -507,16 +509,16 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .me-pill { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: #1d0048; border-radius: 30px; }
 .me-info { min-width: 0; }
 .me-name {
-    font-family: 'Oswald', sans-serif; font-weight: 600; font-variant: small-caps;
-    font-size: 20px; line-height: 1.1; color: #b57bff;
+    font-family: var(--font); font-weight: 600; font-variant: small-caps;
+    font-size: 17px; line-height: 1.1; color: #b57bff;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .me-sub { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; }
-#me-id { font-family: 'Oswald', sans-serif; font-size: 12px; color: #7a3fc0; }
+#me-id { font-family: var(--font); font-size: 11px; color: #7a3fc0; }
 .link {
     padding: 0; border: 0; background: none; cursor: pointer;
-    font-family: 'Oswald', sans-serif; font-weight: 600; font-variant: small-caps;
-    font-size: 15px; color: #7a3fc0;
+    font-family: var(--font); font-weight: 600; font-variant: small-caps;
+    font-size: 13px; color: #7a3fc0;
 }
 .link:hover { color: #b57bff; }
 
@@ -535,10 +537,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .member .avatar { width: 34px; height: 34px; }
 .m-name {
     max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-family: 'Oswald', sans-serif; font-weight: 600; font-variant: small-caps;
-    font-size: 18px; line-height: 1.1; color: #b57bff;
+    font-family: var(--font); font-weight: 600; font-variant: small-caps;
+    font-size: 15px; line-height: 1.1; color: #b57bff;
 }
-.m-status { font-family: 'Oswald', sans-serif; font-variant: small-caps; font-size: 13px; color: #7a3fc0; }
+.m-status { font-family: var(--font); font-variant: small-caps; font-size: 11px; color: #7a3fc0; }
 .m-status.on { color: #a77bff; }
 
 @media (max-width: 800px) {
@@ -580,10 +582,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .dialog { width: 380px; max-width: 100%; display: flex; flex-direction: column; gap: 14px; padding: 26px 22px 22px; }
 .dialog h2 {
     margin: 0;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 30px;
+    font-size: 26px;
     color: #fff;
 }
 
@@ -598,8 +600,8 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 50%;
     background: #1d0048;
     color: #6a10f0;
-    font-family: 'Anton', Impact, sans-serif;
-    font-size: 32px;
+    font-family: var(--font);
+    font-size: 27px;
     line-height: 1;
     cursor: pointer;
 }
@@ -626,10 +628,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     justify-content: center;
     background: rgba(20, 0, 50, 0.6);
     color: #fff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 20px;
+    font-size: 17px;
     opacity: 0;
     transition: opacity 0.15s;
 }
@@ -644,9 +646,9 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 26px;
     background: rgba(20, 0, 60, 0.45);
     color: #fff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
-    font-size: 20px;
+    font-size: 17px;
     outline: none;
 }
 #pf-name, #mg-name { font-variant: small-caps; font-size: 22px; }
@@ -654,10 +656,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 #pf-name:focus, #mg-name:focus, .dialog input:focus { border-color: #a77bff; }
 .pf-username {
     margin: 6px 0 0 6px;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 20px;
+    font-size: 17px;
     color: #b57bff;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -677,10 +679,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 30px;
     background: linear-gradient(90deg, #3a0090, #240058 50%, #3a0090);
     color: #b57bff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 30px;
+    font-size: 26px;
     cursor: pointer;
 }
 .pf-logout { font-size: 34px; }
@@ -701,10 +703,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 }
 .st-title {
     margin: 0;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 36px;
+    font-size: 31px;
     line-height: 1.1;
     color: #fff;
 }
@@ -712,11 +714,11 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     margin: 14px 0 2px;
     padding-bottom: 8px;
     border-bottom: 1px solid rgba(167, 123, 255, 0.35);
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
     letter-spacing: 2px;
-    font-size: 15px;
+    font-size: 13px;
     color: #8f5bff;
 }
 .st-row {
@@ -730,10 +732,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .st-row.st-last { border-bottom: 0; }
 .st-info { min-width: 0; }
 .st-label {
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 15px;
+    font-size: 13px;
     color: #b57bff;
 }
 .st-value {
@@ -741,9 +743,9 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
-    font-size: 24px;
+    font-size: 20px;
     color: #fff;
 }
 .st-dots { letter-spacing: 3px; }
@@ -755,10 +757,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 18px;
     background: none;
     color: #a77bff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 18px;
+    font-size: 15px;
     cursor: pointer;
 }
 .st-edit:hover { background: #6a10f0; color: #fff; }
@@ -781,9 +783,9 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 23px;
     background: rgba(20, 0, 60, 0.55);
     color: #fff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
-    font-size: 18px;
+    font-size: 15px;
     outline: none;
 }
 .st-editor input::placeholder { color: #fff; opacity: 0.6; }
@@ -794,10 +796,10 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     height: 40px;
     padding: 0 24px;
     border-radius: 20px;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     font-variant: small-caps;
-    font-size: 18px;
+    font-size: 15px;
     cursor: pointer;
 }
 .st-save { border: 0; background: #6a10f0; color: #fff; }
@@ -826,7 +828,7 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 22px;
     background: rgba(40, 0, 20, 0.6);
 }
-.mg-del-text { margin: 0; font-family: 'Oswald', sans-serif; font-weight: 500; font-size: 17px; color: #ffd0d0; overflow-wrap: anywhere; }
+.mg-del-text { margin: 0; font-family: var(--font); font-weight: 500; font-size: 14px; color: #ffd0d0; overflow-wrap: anywhere; }
 #mg-del-name {
     width: 100%;
     height: 46px;
@@ -835,9 +837,9 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     border-radius: 24px;
     background: rgba(20, 0, 20, 0.5);
     color: #fff;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
-    font-size: 19px;
+    font-size: 16px;
     outline: none;
 }
 #mg-del-name:focus { border-color: #ff6b6b; }
@@ -847,11 +849,107 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     height: 42px;
     padding: 0 18px;
     border-radius: 21px;
-    font-family: 'Oswald', sans-serif;
+    font-family: var(--font);
     font-weight: 600;
-    font-size: 18px;
+    font-size: 15px;
     cursor: pointer;
 }
 .mg-del-actions .st-ghost { border: 2px solid #6a10f0; background: none; color: #d9b8ff; }
 .mg-del-go { border: 2px solid #ff6b6b; background: #b3202f; color: #fff; }
 .mg-del-go:disabled { opacity: 0.4; cursor: default; }
+
+/* ---------- Clickable names ---------- */
+.msg-name { cursor: pointer; }
+.msg-name:hover { text-decoration: underline; }
+.member { cursor: pointer; }
+
+/* ---------- Bio + profile effects (Edit Profile) ---------- */
+.pf-card { flex-wrap: wrap; }
+.pf-extra { flex: 1 0 100%; display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.pf-label {
+    font-weight: 700;
+    letter-spacing: 1px;
+    font-size: 13px;
+    text-transform: uppercase;
+    color: #b57bff;
+}
+#pf-bio {
+    width: 100%;
+    padding: 10px 14px;
+    border: 3px solid #6a10f0;
+    border-radius: 18px;
+    background: rgba(20, 0, 60, 0.45);
+    color: #fff;
+    font-weight: 500;
+    font-size: 15px;
+    line-height: 1.4;
+    resize: none;
+    outline: none;
+}
+#pf-bio::placeholder { color: #fff; opacity: 0.6; }
+#pf-bio:focus { border-color: #a77bff; }
+.pf-count { margin-top: -4px; text-align: right; font-size: 12px; color: #9a68e0; }
+.pf-effects { display: flex; flex-wrap: wrap; gap: 10px; }
+.fx-opt {
+    width: 104px;
+    padding: 8px 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    border: 3px solid #6a10f0;
+    border-radius: 16px;
+    background: rgba(20, 0, 60, 0.45);
+    color: #fff;
+    font-weight: 600;
+    font-size: 12px;
+    line-height: 1.2;
+    cursor: pointer;
+}
+.fx-opt:hover { filter: brightness(1.2); }
+.fx-opt.on { border-color: #ffd978; background: #3b1a8a; }
+.fx-opt img, .fx-none { width: 64px; height: 64px; object-fit: contain; }
+.fx-none { display: flex; align-items: center; justify-content: center; font-size: 38px; color: #8f5bff; }
+
+/* ---------- Someone's profile pop-up ---------- */
+.up-wrap { width: 340px; }
+.up-card {
+    position: relative;
+    width: 100%;
+    min-height: 330px;
+    padding: 30px 24px 26px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+    background: linear-gradient(160deg, #2b0068 0%, #3a0090 100%);
+    border: 4px solid #6a10ff;
+    border-radius: 26px;
+    box-shadow: 0 0 40px rgba(106, 16, 255, 0.35);
+}
+/* the effect sits in the middle of the card and slowly fades in and out */
+.up-fx {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 100%;
+    max-width: none;
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    pointer-events: none;
+    animation: fxFade 6s ease-in-out infinite;
+}
+@keyframes fxFade {
+    0%, 100% { opacity: 0; }
+    35%, 65% { opacity: 0.9; }
+}
+.up-card > :not(.up-fx) { position: relative; z-index: 1; }
+.up-card > .pf-x { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-width: 3px; font-size: 18px; }
+.up-avatar { width: 96px; height: 96px; border: 4px solid #6a10ff; }
+.up-name { margin-top: 8px; font-weight: 700; font-size: 24px; color: #fff; text-align: center; overflow-wrap: anywhere; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
+.up-username { font-weight: 600; font-size: 15px; color: #c9a3ff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
+.up-label { align-self: stretch; margin-top: 16px; padding-top: 10px; border-top: 1px solid rgba(167, 123, 255, 0.4); font-weight: 700; letter-spacing: 1px; font-size: 12px; text-transform: uppercase; color: #c9a3ff; }
+.up-bio { align-self: stretch; font-weight: 500; font-size: 15px; line-height: 1.45; color: #fff; white-space: pre-wrap; overflow-wrap: anywhere; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+.up-bio.empty { color: #b9a0e8; font-style: italic; }
