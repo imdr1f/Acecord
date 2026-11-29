@@ -745,6 +745,13 @@ async function deleteGroup(gid, code) {
         await Promise.all(snap.docs.map((d) => d.ref.delete()));
     }
 
+    // 1b. pieces of uploaded files
+    for (;;) {
+        const snap = await g.collection('chunks').limit(5).get();
+        if (snap.empty) break;
+        await Promise.all(snap.docs.map((d) => d.ref.delete()));
+    }
+
     // 2. everybody else: their membership + the group in their own list
     const members = await g.collection('members').get();
     const others = members.docs.map((d) => d.id).filter((uid) => uid !== me.uid);
@@ -825,17 +832,35 @@ function toolIcon(src) {
 
 // Shows message text, with @username pieces highlighted
 function renderText(el, text) {
-    const re = /(^|[^A-Za-z0-9_])(@([A-Za-z0-9_]{3,20}))(?![A-Za-z0-9_])/g;
+    // finds web links (http/https only) and @username pieces
+    const re = /https?:\/\/[^\s<>"]+|@[A-Za-z0-9_]{3,20}(?![A-Za-z0-9_])/gi;
     let last = 0;
     let m;
     while ((m = re.exec(text))) {
-        const start = m.index + m[1].length;
-        if (start > last) el.append(document.createTextNode(text.slice(last, start)));
-        const tag = document.createElement('span');
-        tag.className = 'mention' + (me && m[3].toLowerCase() === me.username ? ' me' : '');
-        tag.textContent = m[2];
-        el.append(tag);
-        last = start + m[2].length;
+        const start = m.index;
+        let piece = m[0];
+        if (piece[0] === '@') {
+            if (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) continue;   // part of a word or email
+            if (start > last) el.append(document.createTextNode(text.slice(last, start)));
+            const tag = document.createElement('span');
+            tag.className = 'mention' + (me && piece.slice(1).toLowerCase() === me.username ? ' me' : '');
+            tag.textContent = piece;
+            el.append(tag);
+            last = start + piece.length;
+        } else {
+            piece = piece.replace(/[.,!?:;'")\]}]+$/, '');          // punctuation after a link is not part of it
+            if (!/^https?:\/\/[^/\s]+/i.test(piece)) continue;
+            if (start > last) el.append(document.createTextNode(text.slice(last, start)));
+            const a = document.createElement('a');
+            a.className = 'msg-link';
+            a.href = piece;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = piece;
+            el.append(a);
+            last = start + piece.length;
+            re.lastIndex = last;
+        }
     }
     if (last < text.length) el.append(document.createTextNode(text.slice(last)));
 }
@@ -847,6 +872,18 @@ function addMessage(mid, m, stick, index) {
     row.className = 'message';
     row.dataset.mid = mid;
     row._r = m.reactions || {};
+
+    // system lines (like "someone left") are just a centred note: no avatar, no tools
+    if (m.system) {
+        row.className = 'message system-msg';
+        const note = document.createElement('div');
+        note.className = 'system-text';
+        note.textContent = m.text;
+        row.append(note);
+        const sysList = $('messages');
+        sysList.insertBefore(row, sysList.children[index] || null);
+        return;
+    }
 
     const av = document.createElement('img');
     av.className = 'avatar';
@@ -898,11 +935,21 @@ function addMessage(mid, m, stick, index) {
     head.append(name, time);
     col.append(head);
 
+    row._text = m.text || '';
     if (m.text) {
         const body = document.createElement('div');
         body.className = 'msg-text';
         renderText(body, m.text);         // text nodes only = safe from HTML injection
         col.append(body);
+        row._body = body;
+
+        // small "(Edited)" note under the message (only shown once it has been edited)
+        const edited = document.createElement('div');
+        edited.className = 'msg-edited';
+        edited.textContent = '(Edited)';
+        edited.hidden = !m.edited;
+        col.append(edited);
+        row._edited = edited;
     }
 
     if (m.image && /^data:image\/(png|jpeg);base64,/.test(m.image)) {
@@ -915,11 +962,20 @@ function addMessage(mid, m, stick, index) {
         col.append(pic);
     }
 
+    const gidHere = activeGid;
+    if (m.file && FILE_TYPES_OK.includes(m.file.type)) {
+        row._file = m.file;
+        col.append(buildFileCard(gidHere, m.file));
+    }
+
+    const yt = m.text ? findYouTube(m.text) : null;
+    if (yt) col.append(buildYouTube(yt, stick));
+
     const reactions = document.createElement('div');
     reactions.className = 'reactions';
     col.append(reactions);
 
-    // hover tools: add reaction (everyone), delete (group owner only)
+    // hover tools: reply + react (everyone), edit (your own messages), delete (your own, or the group owner's)
     const tools = document.createElement('div');
     tools.className = 'msg-tools';
     const rp = document.createElement('button');
@@ -940,7 +996,16 @@ function addMessage(mid, m, stick, index) {
     rb.append(toolIcon('icon-react.png'));
     rb.onclick = () => openReactPanel(rb, mid);
     tools.append(rb);
-    if (isOwner()) {
+    const mine = !!me && m.uid === me.uid;
+    if (mine && m.text) {
+        const ed = document.createElement('button');
+        ed.type = 'button';
+        ed.title = 'Edit message';
+        ed.append(toolIcon(PENCIL_ICON));
+        ed.onclick = () => startEdit(mid);
+        tools.append(ed);
+    }
+    if (isOwner() || mine) {
         const del = document.createElement('button');
         del.type = 'button';
         del.title = 'Delete message';
@@ -955,7 +1020,7 @@ function addMessage(mid, m, stick, index) {
     // on touch screens there is no hover: tap a message to show its tools
     if (window.matchMedia('(hover: none)').matches) {
         row.onclick = (e) => {
-            if (e.target.closest('button, .msg-img, .msg-name')) return;
+            if (e.target.closest('button, a, video, .msg-img, .msg-name, .file-card, .yt-embed, .msg-edit')) return;
             row.classList.toggle('tools');
         };
     }
@@ -966,9 +1031,102 @@ function addMessage(mid, m, stick, index) {
 
 function updateMessage(mid, m) {
     const row = findRow(mid);
-    if (!row) return;
+    if (!row || row.classList.contains('system-msg')) return;
     row._r = m.reactions || {};
     renderReactions(row);
+
+    // someone edited the message
+    if (row._edited) row._edited.hidden = !m.edited;
+    if ((m.text || '') !== row._text) {
+        row._text = m.text || '';
+        if (!row.classList.contains('editing')) { showBodyText(row); refreshEmbed(row); }
+    }
+}
+
+// ---------- Editing your own messages ----------
+const PENCIL_ICON = 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ffffff" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>'
+);
+
+function showBodyText(row) {
+    if (!row._body) return;
+    row._body.replaceChildren();
+    renderText(row._body, row._text);
+}
+
+// the YouTube player under a message follows the message's text
+function refreshEmbed(row) {
+    const old = row.querySelector('.yt-embed');
+    if (old) old.remove();
+    const yt = findYouTube(row._text);
+    const reactions = row.querySelector('.reactions');
+    if (yt && reactions) reactions.before(buildYouTube(yt, false));
+}
+
+function startEdit(mid) {
+    const row = findRow(mid);
+    if (!row || !row._body || row.classList.contains('editing')) return;
+    const gid = activeGid;
+    row.classList.add('editing');
+
+    const input = document.createElement('input');
+    input.className = 'msg-edit';
+    input.maxLength = 1000;
+    input.autocomplete = 'off';
+    input.value = row._text;
+
+    const actions = document.createElement('div');
+    actions.className = 'msg-edit-actions';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'msg-edit-btn';
+    save.textContent = 'Save';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'msg-edit-btn';
+    cancel.textContent = 'Cancel';
+    const hint = document.createElement('span');
+    hint.textContent = ' · enter to save, esc to cancel';
+    actions.append(save, document.createTextNode(' · '), cancel, hint);
+
+    const close = () => {
+        row.classList.remove('editing');
+        showBodyText(row);
+    };
+
+    const submit = async () => {
+        const text = input.value.trim();
+        if (text === row._text) { close(); return; }
+        if (!text && !row.querySelector('.msg-img, .file-card')) {
+            alert("A message can't be empty. Use the delete button to remove it instead.");
+            return;
+        }
+        save.disabled = true;
+        try {
+            await groupRef(gid).collection('messages').doc(mid).update({ text, edited: true });
+        } catch (err) {
+            save.disabled = false;
+            alert(err.code === 'permission-denied'
+                ? 'Could not edit. Make sure the new rules are published in Firebase.'
+                : 'Could not edit: ' + err.message);
+            return;
+        }
+        row._text = text;
+        if (row._edited) row._edited.hidden = false;
+        close();
+        refreshEmbed(row);
+    };
+
+    input.onkeydown = (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    };
+    save.onclick = submit;
+    cancel.onclick = close;
+
+    row._body.replaceChildren(input, actions);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
 }
 
 function removeMessage(mid) {
@@ -978,11 +1136,234 @@ function removeMessage(mid) {
 
 async function deleteMessage(mid) {
     if (!confirm('Delete this message for everyone?')) return;
+    const f = (findRow(mid) || {})._file;
+    const gid = activeGid;
     try {
         await messageRef(mid).delete();
+        if (f) deleteChunks(gid, f);
     } catch (err) {
         alert('Could not delete: ' + err.message);
     }
+}
+
+// ---------- Files (.mp4 / .mov / .txt) ----------
+// Firebase Storage needs a paid plan now, so a file is cut into ~500 KB pieces that are kept in
+// the group's "chunks" collection. It is only downloaded when someone presses Load / View.
+const FILE_TYPES = { mp4: 'video/mp4', mov: 'video/quicktime', txt: 'text/plain' };
+const FILE_TYPES_OK = Object.values(FILE_TYPES);
+const MAX_FILE_BYTES = 10 * 1024 * 1024;     // keep the same number in the Firestore rules
+const CHUNK_BYTES = 512 * 1024;
+const fileCache = new Map();                 // file id -> Blob (so it's only downloaded once)
+let pendingFile = null;
+let uploading = false;
+
+const fmtSize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const makeFileId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)),
+    (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+const chunkRef = (gid, fid, i) => groupRef(gid).collection('chunks').doc(fid + '_' + i);
+
+function readBase64(blob) {
+    return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(',')[1] || '');
+        r.onerror = () => reject(new Error('Could not read that file.'));
+        r.readAsDataURL(blob);
+    });
+}
+
+function base64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+}
+
+function deleteChunks(gid, f) {
+    const jobs = [];
+    for (let i = 0; i < f.chunks; i++) jobs.push(chunkRef(gid, f.id, i).delete().catch(() => {}));
+    return Promise.all(jobs);
+}
+
+async function uploadFile(gid, file, onProgress) {
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const type = FILE_TYPES[ext];
+    const meta = {
+        id: makeFileId(),
+        name: file.name.slice(0, 120),
+        type,
+        size: file.size,
+        chunks: Math.ceil(file.size / CHUNK_BYTES),
+    };
+    try {
+        for (let i = 0; i < meta.chunks; i++) {
+            const data = await readBase64(file.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+            await chunkRef(gid, meta.id, i).set({ uid: me.uid, data, createdAt: serverTime() });
+            onProgress(i + 1, meta.chunks);
+        }
+    } catch (err) {
+        await deleteChunks(gid, meta);
+        throw err;
+    }
+    return meta;
+}
+
+async function getFileBlob(gid, f, onProgress) {
+    if (fileCache.has(f.id)) return fileCache.get(f.id);
+    const parts = [];
+    for (let i = 0; i < f.chunks; i++) {
+        const snap = await chunkRef(gid, f.id, i).get();
+        if (!snap.exists) throw new Error('This file is missing (it may have been deleted).');
+        parts.push(base64ToBytes(snap.data().data));
+        if (onProgress) onProgress(i + 1, f.chunks);
+    }
+    const blob = new Blob(parts, { type: f.type });
+    fileCache.set(f.id, blob);
+    return blob;
+}
+
+function setPendingFile(f) {
+    clearPending();
+    pendingFile = f;
+    $('pending-file-name').textContent = f.name + ' (' + fmtSize(f.size) + ')';
+    $('pending-file').hidden = false;
+}
+function clearPendingFile() {
+    pendingFile = null;
+    $('pending-file').hidden = true;
+    $('pending-file-name').textContent = '';
+}
+
+function buildFileCard(gid, f) {
+    const isVideo = f.type.startsWith('video/');
+    const card = document.createElement('div');
+    card.className = 'file-card';
+
+    const head = document.createElement('div');
+    head.className = 'file-head';
+    const icon = document.createElement('span');
+    icon.className = 'file-icon';
+    icon.textContent = isVideo ? '🎬' : '📄';
+    const name = document.createElement('span');
+    name.className = 'file-name';
+    name.textContent = f.name;
+    const size = document.createElement('span');
+    size.className = 'file-size';
+    size.textContent = fmtSize(f.size);
+    head.append(icon, name, size);
+
+    const body = document.createElement('div');
+    body.className = 'file-body';
+    const actions = document.createElement('div');
+    actions.className = 'file-actions';
+    const main = document.createElement('button');
+    main.type = 'button';
+    main.textContent = isVideo ? 'Load video' : 'View';
+    const dl = document.createElement('button');
+    dl.type = 'button';
+    dl.textContent = 'Download';
+    actions.append(main, dl);
+    card.append(head, body, actions);
+
+    const note = (t) => { body.textContent = t; };
+    const fetchIt = async (btn, label) => {
+        btn.disabled = true;
+        try {
+            return await getFileBlob(gid, f, (i, n) => { btn.textContent = 'Loading ' + i + '/' + n + '…'; });
+        } catch (err) {
+            note(err.message);
+            return null;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = label;
+        }
+    };
+
+    main.onclick = async () => {
+        const blob = await fetchIt(main, isVideo ? 'Load video' : 'View');
+        if (!blob) return;
+        body.textContent = '';
+        if (isVideo) {
+            const v = document.createElement('video');
+            v.controls = true;
+            v.playsInline = true;
+            v.preload = 'metadata';
+            v.src = URL.createObjectURL(blob);
+            body.append(v);
+            main.hidden = true;
+        } else {
+            const text = await blob.text();
+            const pre = document.createElement('pre');
+            pre.className = 'file-text';
+            pre.textContent = text.length > 20000 ? text.slice(0, 20000) + '\n… (download to see the rest)' : text;
+            body.append(pre);
+            main.hidden = true;
+        }
+    };
+
+    dl.onclick = async () => {
+        const blob = await fetchIt(dl, 'Download');
+        if (!blob) return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = f.name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    };
+    return card;
+}
+
+// ---------- YouTube links turn into a player ----------
+function findYouTube(text) {
+    const urls = text.match(/https?:\/\/[^\s<>"]+/gi) || [];
+    for (const raw of urls) {
+        let u;
+        try { u = new URL(raw.replace(/[.,!?:;'")\]}]+$/, '')); } catch (_) { continue; }
+        const host = u.hostname.replace(/^(www|m|music)\./, '');
+        let id = null;
+        if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+        else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+            const p = u.pathname.split('/').filter(Boolean);
+            if (p[0] === 'watch') id = u.searchParams.get('v');
+            else if (['shorts', 'embed', 'live', 'v'].includes(p[0])) id = p[1];
+        }
+        if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id)) continue;
+
+        let start = 0;
+        const t = u.searchParams.get('t') || u.searchParams.get('start') || '';
+        const parts = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+        if (parts) start = (+parts[1] || 0) * 3600 + (+parts[2] || 0) * 60 + (+parts[3] || 0);
+        return { id, start };
+    }
+    return null;
+}
+
+function buildYouTube(yt, stick) {
+    const box = document.createElement('div');
+    box.className = 'yt-embed';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'yt-thumb';
+    btn.title = 'Play video';
+    const img = document.createElement('img');
+    img.alt = 'YouTube video';
+    img.onload = () => { if (stick) $('messages').scrollTop = $('messages').scrollHeight; };
+    img.src = 'https://i.ytimg.com/vi/' + yt.id + '/hqdefault.jpg';
+    const play = document.createElement('span');
+    play.className = 'yt-play';
+    btn.append(img, play);
+    btn.onclick = () => {
+        const f = document.createElement('iframe');
+        f.src = 'https://www.youtube-nocookie.com/embed/' + yt.id + '?autoplay=1&rel=0' + (yt.start ? '&start=' + yt.start : '');
+        f.title = 'YouTube video';
+        f.allow = 'accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen';
+        f.allowFullscreen = true;
+        f.referrerPolicy = 'strict-origin-when-cross-origin';
+        box.replaceChildren(f);
+    };
+    box.append(btn);
+    return box;
 }
 
 // ---------- Replies ----------
@@ -1165,6 +1546,7 @@ async function shrinkImage(file, maxSide, maxChars) {
 }
 
 function setPending(data) {
+    clearPendingFile();
     pendingImage = data;
     $('pending-img').src = data;
     $('pending').hidden = false;
@@ -1212,6 +1594,22 @@ $('file').onchange = async () => {
     catch (err) { alert(err.message); }
 };
 $('pending-x').onclick = clearPending;
+
+$('add-file').onclick = () => { $('plus-menu').hidden = true; $('file-any').click(); };
+$('file-any').onchange = () => {
+    const f = $('file-any').files[0];
+    $('file-any').value = '';
+    if (!f) return;
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    if (!FILE_TYPES[ext]) { alert('Only .mp4, .mov and .txt files can be uploaded.'); return; }
+    if (f.size === 0) { alert('That file is empty.'); return; }
+    if (f.size > MAX_FILE_BYTES) {
+        alert('That file is ' + fmtSize(f.size) + '. The limit is ' + fmtSize(MAX_FILE_BYTES) + '.');
+        return;
+    }
+    setPendingFile(f);
+};
+$('pending-file-x').onclick = () => { if (!uploading) clearPendingFile(); };
 
 // ---------- Someone's profile pop-up ----------
 function openUserProfile(uid) {
@@ -1546,8 +1944,10 @@ async function runCommand(text) {
     const parts = text.slice(1).trim().split(/\s+/);
     const cmd = (parts.shift() || '').toLowerCase();
 
+    if (cmd === 'leave') { await leaveGroup(); return; }
+
     if (cmd !== 'kick') {
-        notice('Unknown command. Try: /kick user:name');
+        notice('Unknown command. Try: /kick user:name or /leave');
         return;
     }
     if (!isOwner()) { notice('Only the group owner can use /kick.'); return; }
@@ -1574,17 +1974,73 @@ async function runCommand(text) {
     }
 }
 
+// /leave: posts "{username} didn't want to be apart of the fun." and then removes you from the group
+async function leaveGroup() {
+    const gid = activeGid;
+    const g = groups[gid];
+    if (!gid || !g) return;
+    if (isOwner()) {
+        notice("You made this group, so you can't leave it. Delete it from Manage Group instead.");
+        return;
+    }
+    if (!confirm(`Leave "${g.name}"?`)) return;
+
+    let leaveMsg = null;
+    try {
+        // the message goes first, because once you're out you can no longer post in the group
+        leaveMsg = await groupRef(gid).collection('messages').add({
+            uid: me.uid,
+            username: me.username,
+            text: `${me.username} didn't want to be apart of the fun.`,
+            reactions: {},
+            system: true,
+            createdAt: serverTime(),
+        });
+        quietDrop.add(gid);                       // no "you were removed" pop-up for our own exit
+        const batch = db.batch();
+        batch.delete(groupRef(gid).collection('members').doc(me.uid));
+        batch.delete(db.collection('users').doc(me.uid).collection('groups').doc(gid));
+        await batch.commit();
+    } catch (err) {
+        quietDrop.delete(gid);
+        if (leaveMsg) leaveMsg.delete().catch(() => {});   // didn't work, so take the message back
+        notice('Could not leave: ' + (err.code === 'permission-denied'
+            ? 'make sure the new rules are published in Firebase.' : err.message));
+    }
+}
+
 $('send-form').onsubmit = async (e) => {
     e.preventDefault();
-    if (!activeGid) return;
+    if (!activeGid || uploading) return;
+    const gid = activeGid;
     const text = $('text').value.trim();
     const image = pendingImage;
-    if (!text && !image) return;
+    const file = pendingFile;
+    if (!text && !image && !file) return;
 
-    if (text.startsWith('/') && !image) {
+    if (text.startsWith('/') && !image && !file) {
         $('text').value = '';
         await runCommand(text);
         return;
+    }
+
+    // a file is uploaded first (it can take a moment), then the message that points to it
+    let fileMeta = null;
+    if (file) {
+        uploading = true;
+        try {
+            fileMeta = await uploadFile(gid, file, (i, n) => {
+                $('pending-file-name').textContent = file.name + ' — uploading ' + i + '/' + n + '…';
+            });
+        } catch (err) {
+            alert(err.code === 'permission-denied'
+                ? 'Could not upload. Make sure the new rules are published in Firebase.'
+                : 'Could not upload the file: ' + err.message);
+        } finally {
+            uploading = false;
+        }
+        if (!fileMeta) { setPendingFile(file); return; }
+        clearPendingFile();
     }
 
     const reply = replyingTo;
@@ -1601,14 +2057,16 @@ $('send-form').onsubmit = async (e) => {
     };
     if (image) msg.image = image;
     if (reply) msg.replyTo = reply;
+    if (fileMeta) msg.file = fileMeta;
 
     try {
-        await groupRef(activeGid).collection('messages').add(msg);
+        await groupRef(gid).collection('messages').add(msg);
         const list = $('messages');
         list.scrollTop = list.scrollHeight;
     } catch (err) {
         $('text').value = text;                 // put it back so nothing is lost
         if (reply) startReply(reply);
+        if (fileMeta) { deleteChunks(gid, fileMeta); setPendingFile(file); }
         if (image) setPending(image);
         alert('Could not send: ' + err.message);
     }

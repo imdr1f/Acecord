@@ -986,3 +986,123 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
     color: #c9b3ff;
 }
 #replying-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Links, files and YouTube ---------- */
+.msg-link { color: #7cc4ff; text-decoration: none; }
+.msg-link:hover { text-decoration: underline; }
+
+#pending-file {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+    padding: 6px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.07);
+    font-size: 13px;
+    color: #c9b3ff;
+}
+#pending-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.file-card {
+    width: 360px;
+    max-width: 100%;
+    margin-top: 6px;
+    padding: 10px 12px;
+    border: 2px solid #3d12b5;
+    border-radius: 12px;
+    background: #2a0a66;
+}
+.file-head { display: flex; align-items: center; gap: 8px; }
+.file-icon { font-size: 22px; }
+.file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; color: #fff; }
+.file-size { flex: none; font-size: 12px; color: #a98bd8; }
+.file-body:empty { display: none; }
+.file-body { margin-top: 8px; font-size: 13px; color: #ff9ab0; }
+.file-body video { display: block; width: 100%; max-height: 320px; border-radius: 8px; background: #000; }
+.file-text {
+    margin: 0;
+    max-height: 240px;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.35);
+    color: #eee;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.file-actions { display: flex; gap: 8px; margin-top: 8px; }
+.file-actions button {
+    padding: 5px 14px;
+    border: 2px solid #6a10f0;
+    border-radius: 14px;
+    background: #3b1a8a;
+    color: #fff;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+}
+.file-actions button:hover:not(:disabled) { filter: brightness(1.25); }
+.file-actions button:disabled { opacity: 0.6; cursor: default; }
+
+.yt-embed {
+    position: relative;
+    width: 420px;
+    max-width: 100%;
+    aspect-ratio: 16 / 9;
+    margin-top: 6px;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #000;
+}
+.yt-embed iframe { width: 100%; height: 100%; border: 0; display: block; }
+.yt-thumb { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; background: #000; cursor: pointer; }
+.yt-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.yt-play {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 68px;
+    height: 48px;
+    transform: translate(-50%, -50%);
+    border-radius: 14px;
+    background: rgba(230, 0, 0, 0.92);
+}
+.yt-play::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-35%, -50%);
+    border-style: solid;
+    border-width: 10px 0 10px 18px;
+    border-color: transparent transparent transparent #fff;
+}
+.yt-thumb:hover .yt-play { background: #e60000; }
+
+/* edited messages, inline editing, system lines (e.g. "someone left") */
+.msg-edited { margin-top: 1px; font-family: var(--font); font-size: 11px; color: #8a6fb8; }
+.message.editing .msg-col { flex: 1; }
+.msg-edit {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 220px;
+    padding: 6px 10px;
+    border: 2px solid #3d12b5;
+    border-radius: 10px;
+    background: #1d0048;
+    color: #fff;
+    font-family: var(--font);
+    font-size: 15px;
+    outline: none;
+}
+.msg-edit:focus { border-color: #8f3dff; }
+.msg-edit-actions { margin-top: 4px; font-family: var(--font); font-size: 12px; color: #a58bd6; }
+.msg-edit-btn { border: 0; background: none; padding: 0; color: #7cc4ff; font: inherit; cursor: pointer; }
+.msg-edit-btn:hover { text-decoration: underline; }
+.msg-edit-btn:disabled { opacity: 0.5; cursor: default; }
+.message.system-msg { justify-content: center; padding: 6px; }
+.message.system-msg:hover { background: none; }
+.system-text { font-family: var(--font); font-size: 13px; font-style: italic; color: #a58bd6; text-align: center; overflow-wrap: anywhere; }
