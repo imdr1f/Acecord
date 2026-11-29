@@ -1585,23 +1585,22 @@ document.addEventListener('click', (e) => {
     if (!e.target.closest('#react-panel') && !e.target.closest('.react-btn')) reactPanel.hidden = true;
 });
 
-$('add-image').onclick = () => { $('plus-menu').hidden = true; $('file').click(); };
-$('file').onchange = async () => {
-    const f = $('file').files[0];
-    $('file').value = '';
-    if (!f) return;
-    try { setPending(await shrinkImage(f, 900, 800000)); }
-    catch (err) { alert(err.message); }
-};
-$('pending-x').onclick = clearPending;
-
-$('add-file').onclick = () => { $('plus-menu').hidden = true; $('file-any').click(); };
-$('file-any').onchange = () => {
-    const f = $('file-any').files[0];
-    $('file-any').value = '';
+// one "Upload media" button: pictures are shrunk and sent inside the message,
+// videos and text files are uploaded in pieces (see Files above)
+$('add-media').onclick = () => { $('plus-menu').hidden = true; $('media-file').click(); };
+$('media-file').onchange = async () => {
+    const f = $('media-file').files[0];
+    $('media-file').value = '';
     if (!f) return;
     const ext = (f.name.split('.').pop() || '').toLowerCase();
-    if (!FILE_TYPES[ext]) { alert('Only .mp4, .mov and .txt files can be uploaded.'); return; }
+
+    if (['png', 'jpg', 'jpeg'].includes(ext) || f.type === 'image/png' || f.type === 'image/jpeg') {
+        try { setPending(await shrinkImage(f, 900, 800000)); }
+        catch (err) { alert(err.message); }
+        return;
+    }
+
+    if (!FILE_TYPES[ext]) { alert('Only .png, .jpeg, .mp4, .mov and .txt files can be uploaded.'); return; }
     if (f.size === 0) { alert('That file is empty.'); return; }
     if (f.size > MAX_FILE_BYTES) {
         alert('That file is ' + fmtSize(f.size) + '. The limit is ' + fmtSize(MAX_FILE_BYTES) + '.');
@@ -1609,6 +1608,7 @@ $('file-any').onchange = () => {
     }
     setPendingFile(f);
 };
+$('pending-x').onclick = clearPending;
 $('pending-file-x').onclick = () => { if (!uploading) clearPendingFile(); };
 
 // ---------- Someone's profile pop-up ----------
