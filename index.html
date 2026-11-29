@@ -232,6 +232,16 @@
             </div>
         </div>
         <button id="mg-copy" type="button" class="pf-logout">Copy Invite Code</button>
+        <button id="mg-delete" type="button" class="pf-logout mg-delete">Delete Group</button>
+        <div id="mg-del-box" class="mg-del-box" hidden>
+            <p id="mg-del-text" class="mg-del-text"></p>
+            <input id="mg-del-name" placeholder="Type the group name" autocomplete="off">
+            <p id="mg-del-msg" class="msg"></p>
+            <div class="mg-del-actions">
+                <button id="mg-del-cancel" type="button" class="st-ghost">Cancel</button>
+                <button id="mg-del-confirm" type="button" class="mg-del-go" disabled>Delete forever</button>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -272,4 +282,4 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="app.js"></script>
 </body>
-</html>
+</html>

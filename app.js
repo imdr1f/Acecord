@@ -23,6 +23,10 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ign
 // No email is ever sent. (Keep this domain the same as in the Firestore rules.)
 const toEmail = (u) => `${u.toLowerCase()}@chatroom.app`;
 
+// Sound played when someone @mentions you (keep acecordnotif.mp3 next to index.html)
+const mentionSound = new Audio('acecordnotif.mp3');
+mentionSound.preload = 'auto';
+
 // ---------- Login / signup UI ----------
 const keyWrap = $('key-wrap');
 
@@ -179,6 +183,9 @@ let stopMembers = null;
 let membersOfActive = new Set();
 let pendingSelect = null;
 let reactTarget = null;
+let notifUnsubs = {};          // gid -> stop listening for @mentions
+const quietDrop = new Set();   // groups we deleted ourselves (no "you were removed" alert)
+const migrating = new Set();   // old groups that are being given an invite code
 
 const avatarOf = (uid) => (usersById[uid] && usersById[uid].avatar) || DEFAULT_AVATAR;
 const nameOf = (uid, fallback) => {
@@ -191,6 +198,7 @@ const prettyCode = (gid) => gid.slice(0, 4) + '-' + gid.slice(4);
 const sortedGroups = () => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
 const isOwner = () => !!(me && activeGid && groups[activeGid] && groups[activeGid].ownerUid === me.uid);
 const groupRef = (gid) => db.collection('groups').doc(gid);
+const inviteRef = (code) => db.collection('invites').doc(code);
 const messageRef = (mid) => groupRef(activeGid).collection('messages').doc(mid);
 
 async function enterChat() {
@@ -345,11 +353,14 @@ function listenMyGroups() {
 
 function watchGroup(gid) {
     if (groupUnsubs[gid]) return;
+    watchMentions(gid);
     groupUnsubs[gid] = groupRef(gid).onSnapshot((doc) => {
         if (!doc.exists) return;
         groups[gid] = { id: gid, ...doc.data() };
         renderGroups();
         if (gid === activeGid) { updateGroupUi(); renderMembers(); }
+        updateInviteUi();
+        ensureInviteCode(groups[gid]);
         if (pendingSelect === gid) { pendingSelect = null; selectGroup(gid); }
         ensureActive();
     }, () => {
@@ -360,11 +371,13 @@ function watchGroup(gid) {
 
 function dropGroup(gid, notify) {
     if (groupUnsubs[gid]) { groupUnsubs[gid](); delete groupUnsubs[gid]; }
+    if (notifUnsubs[gid]) { notifUnsubs[gid](); delete notifUnsubs[gid]; }
     const g = groups[gid];
+    const quiet = quietDrop.delete(gid);
     delete groups[gid];
     if (activeGid === gid) { activeGid = null; stopGroupListeners(); }
     renderGroups();
-    if (notify && g) alert(`You were removed from "${g.name}".`);
+    if (notify && g && !quiet) alert(`"${g.name}" was deleted, or you were removed from it.`);
     ensureActive();
 }
 
@@ -448,20 +461,24 @@ function listenGroupMembers(gid) {
     }, (err) => console.error('Members listener failed:', err));
 }
 
-// 8-character invite code (also the group's ID)
+// 8-character random code (used for group IDs and invite codes)
 function makeCode() {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const bytes = crypto.getRandomValues(new Uint8Array(8));
     return Array.from(bytes, (b) => alphabet[b % 32]).join('');
 }
 
+// The group's ID never changes. The invite code is separate: it is replaced by a new one
+// every time somebody joins with it (see the Join group window below).
 async function createGroup(name, icon) {
     const gid = makeCode();
+    const code = makeCode();
     const g = groupRef(gid);
-    const data = { name, ownerUid: me.uid, createdAt: serverTime() };
+    const data = { name, code, ownerUid: me.uid, createdAt: serverTime() };
     if (icon) data.icon = icon;
     const batch = db.batch();
     batch.set(g, data);
+    batch.set(inviteRef(code), { gid });
     batch.set(g.collection('members').doc(me.uid), { joinedAt: serverTime() });
     batch.set(db.collection('users').doc(me.uid).collection('groups').doc(gid), { joinedAt: serverTime() });
     await batch.commit();
@@ -550,23 +567,60 @@ $('jn-code').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $
 $('jn-save').onclick = async () => {
     const msg = $('jn-msg');
     msg.textContent = '';
-    const gid = $('jn-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (gid.length !== 8) { msg.textContent = 'Invite codes have 8 letters/numbers, like ABCD-2345.'; return; }
-    if (indexIds.has(gid)) { $('join-modal').hidden = true; selectGroup(gid); return; }
+    const code = $('jn-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 8) { msg.textContent = 'Invite codes have 8 letters/numbers, like ABCD-2345.'; return; }
     $('jn-save').disabled = true;
     try {
+        const invite = await inviteRef(code).get();
+        if (!invite.exists) {
+            msg.textContent = "That code doesn't match any group. Codes change every time someone joins, so ask for a fresh one.";
+            return;
+        }
+        const gid = invite.data().gid;
+        if (indexIds.has(gid)) { $('join-modal').hidden = true; selectGroup(gid); return; }
+
+        // join + swap the code for a brand new one, all in one step
+        const newCode = makeCode();
         const batch = db.batch();
-        batch.set(groupRef(gid).collection('members').doc(me.uid), { joinedAt: serverTime() });
+        batch.set(groupRef(gid).collection('members').doc(me.uid), { joinedAt: serverTime(), code });
         batch.set(db.collection('users').doc(me.uid).collection('groups').doc(gid), { joinedAt: serverTime() });
+        batch.update(groupRef(gid), { code: newCode });
+        batch.delete(inviteRef(code));
+        batch.set(inviteRef(newCode), { gid });
         await batch.commit();
         pendingSelect = gid;
         $('join-modal').hidden = true;
     } catch (err) {
-        msg.textContent = err.code === 'permission-denied' ? "That code doesn't match any group." : err.message;
+        msg.textContent = err.code === 'permission-denied'
+            ? "That code doesn't work (it may have just been used). Ask for a fresh one."
+            : err.message;
     } finally {
         $('jn-save').disabled = false;
     }
 };
+
+// Groups made before invite codes existed get one the next time their owner opens the site.
+async function ensureInviteCode(g) {
+    if (!me || !g || g.code || g.ownerUid !== me.uid || migrating.has(g.id)) return;
+    migrating.add(g.id);
+    const code = makeCode();
+    try {
+        const batch = db.batch();
+        batch.set(inviteRef(code), { gid: g.id });
+        batch.update(groupRef(g.id), { code });
+        await batch.commit();
+    } catch (err) {
+        console.error('Could not create an invite code:', err);
+        migrating.delete(g.id);
+    }
+}
+
+// keeps the code shown in the Manage Group window up to date
+function updateInviteUi() {
+    const g = groups[activeGid];
+    if (!g || $('manage-modal').hidden) return;
+    $('mg-code').textContent = g.code ? 'Code: ' + prettyCode(g.code) : 'Making a code…';
+}
 
 // ---------- Manage group window (owner only, styled like Edit Profile) ----------
 async function saveGroupName() {
@@ -590,14 +644,17 @@ function openManage() {
     if (!g || !isOwner()) return;
     $('mg-name').value = g.name;
     $('mg-icon').src = groupIcon(g);
-    $('mg-code').textContent = 'Code: ' + prettyCode(g.id);
     $('mg-copy').textContent = 'Copy Invite Code';
+    resetDelete();
     $('manage-modal').hidden = false;
+    updateInviteUi();
     $('mg-name').focus();
 }
 
 async function closeManage() {
+    if (deleting) return;
     $('manage-modal').hidden = true;
+    resetDelete();
     await saveGroupName();
 }
 
@@ -625,12 +682,102 @@ $('mg-icon-file').onchange = async () => {
 
 $('mg-copy').onclick = async () => {
     const g = groups[activeGid];
-    if (!g) return;
+    if (!g || !g.code) return;
     try {
-        await navigator.clipboard.writeText(prettyCode(g.id));
+        await navigator.clipboard.writeText(prettyCode(g.code));
         $('mg-copy').textContent = 'Copied!';
         setTimeout(() => { $('mg-copy').textContent = 'Copy Invite Code'; }, 1500);
     } catch (_) { /* clipboard not available */ }
+};
+
+// ---------- Delete group (owner only: press Delete Group, then type the group's name) ----------
+let deleting = false;
+
+function resetDelete() {
+    $('mg-del-box').hidden = true;
+    $('mg-delete').hidden = false;
+    $('mg-del-name').value = '';
+    $('mg-del-confirm').disabled = true;
+    $('mg-del-msg').textContent = '';
+}
+
+$('mg-delete').onclick = () => {
+    const g = groups[activeGid];
+    if (!g || !isOwner()) return;
+    $('mg-delete').hidden = true;
+    $('mg-del-box').hidden = false;
+    $('mg-del-text').textContent = `This permanently deletes "${g.name}", all of its messages, and removes everyone from it. Type the group name to confirm.`;
+    $('mg-del-name').value = '';
+    $('mg-del-confirm').disabled = true;
+    $('mg-del-name').focus();
+};
+$('mg-del-cancel').onclick = () => { if (!deleting) resetDelete(); };
+$('mg-del-name').oninput = () => {
+    const g = groups[activeGid];
+    $('mg-del-confirm').disabled = deleting || !g || $('mg-del-name').value.trim() !== g.name;
+};
+$('mg-del-name').onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (!$('mg-del-confirm').disabled) $('mg-del-confirm').click(); }
+};
+
+// Firestore doesn't delete a group's sub-collections for you, so we clear them out step by step.
+// Every step can safely be repeated if something fails half-way.
+async function deleteGroup(gid, code) {
+    const g = groupRef(gid);
+
+    // 1. every message
+    for (;;) {
+        const snap = await g.collection('messages').limit(20).get();
+        if (snap.empty) break;
+        await Promise.all(snap.docs.map((d) => d.ref.delete()));
+    }
+
+    // 2. everybody else: their membership + the group in their own list
+    const members = await g.collection('members').get();
+    const others = members.docs.map((d) => d.id).filter((uid) => uid !== me.uid);
+    for (let i = 0; i < others.length; i += 10) {
+        await Promise.all(others.slice(i, i + 10).flatMap((uid) => [
+            g.collection('members').doc(uid).delete(),
+            db.collection('users').doc(uid).collection('groups').doc(gid).delete(),
+        ]));
+    }
+
+    // 3. last of all: you, the invite code, and the group itself
+    const batch = db.batch();
+    batch.delete(g.collection('members').doc(me.uid));
+    batch.delete(db.collection('users').doc(me.uid).collection('groups').doc(gid));
+    if (code) batch.delete(inviteRef(code));
+    batch.delete(g);
+    await batch.commit();
+}
+
+$('mg-del-confirm').onclick = async () => {
+    const gid = activeGid;
+    const g = groups[gid];
+    if (!g || !isOwner() || deleting) return;
+    if ($('mg-del-name').value.trim() !== g.name) return;
+
+    deleting = true;
+    quietDrop.add(gid);
+    $('mg-del-confirm').disabled = true;
+    $('mg-del-cancel').disabled = true;
+    $('mg-del-name').disabled = true;
+    $('mg-del-msg').textContent = 'Deleting…';
+    try {
+        await deleteGroup(gid, g.code);
+        $('manage-modal').hidden = true;
+        resetDelete();
+    } catch (err) {
+        quietDrop.delete(gid);
+        $('mg-del-msg').textContent = err.code === 'permission-denied'
+            ? 'Not allowed. Make sure the new rules are published in Firebase, then try again.'
+            : 'Could not finish deleting: ' + err.message + ' (you can press Delete again)';
+    } finally {
+        deleting = false;
+        $('mg-del-cancel').disabled = false;
+        $('mg-del-name').disabled = false;
+        $('mg-del-name').oninput();
+    }
 };
 
 // ---------- Messages ----------
@@ -652,6 +799,32 @@ function listenMessages(gid) {
             firstLoad = false;
             if (atBottom) list.scrollTop = list.scrollHeight;
         }, (err) => console.error('Messages listener failed:', err));
+}
+
+function toolIcon(src) {
+    const i = document.createElement('img');
+    i.src = src;
+    i.alt = '';
+    i.className = 'tool-icon';
+    i.draggable = false;
+    return i;
+}
+
+// Shows message text, with @username pieces highlighted
+function renderText(el, text) {
+    const re = /(^|[^A-Za-z0-9_])(@([A-Za-z0-9_]{3,20}))(?![A-Za-z0-9_])/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text))) {
+        const start = m.index + m[1].length;
+        if (start > last) el.append(document.createTextNode(text.slice(last, start)));
+        const tag = document.createElement('span');
+        tag.className = 'mention' + (me && m[3].toLowerCase() === me.username ? ' me' : '');
+        tag.textContent = m[2];
+        el.append(tag);
+        last = start + m[2].length;
+    }
+    if (last < text.length) el.append(document.createTextNode(text.slice(last)));
 }
 
 const findRow = (mid) => $('messages').querySelector(`[data-mid="${mid}"]`);
@@ -689,7 +862,7 @@ function addMessage(mid, m, stick, index) {
     if (m.text) {
         const body = document.createElement('div');
         body.className = 'msg-text';
-        body.textContent = m.text;        // textContent = safe from HTML injection
+        renderText(body, m.text);         // text nodes only = safe from HTML injection
         col.append(body);
     }
 
@@ -714,14 +887,14 @@ function addMessage(mid, m, stick, index) {
     rb.type = 'button';
     rb.className = 'react-btn';
     rb.title = 'Add reaction';
-    rb.textContent = '☺';
+    rb.append(toolIcon('icon-react.png'));
     rb.onclick = () => openReactPanel(rb, mid);
     tools.append(rb);
     if (isOwner()) {
         const del = document.createElement('button');
         del.type = 'button';
         del.title = 'Delete message';
-        del.textContent = '🗑';
+        del.append(toolIcon('icon-delete.png'));
         del.onclick = () => deleteMessage(mid);
         tools.append(del);
     }
@@ -761,6 +934,77 @@ async function deleteMessage(mid) {
         alert('Could not delete: ' + err.message);
     }
 }
+
+// ---------- @mention notifications ----------
+// Every group you're in is watched for new messages that contain @yourname.
+// (This works while the site is open in a tab. A closed tab can't be notified without a server.)
+const mentionsMe = (text) => !!me && !!text
+    && new RegExp('(^|[^A-Za-z0-9_])@' + me.username + '(?![A-Za-z0-9_])', 'i').test(text);
+
+function watchMentions(gid) {
+    if (notifUnsubs[gid]) return;
+    let ready = false;
+    notifUnsubs[gid] = groupRef(gid).collection('messages')
+        .orderBy('createdAt').limitToLast(1)
+        .onSnapshot((snap) => {
+            if (!ready) { ready = true; return; }          // first result = old message, ignore
+            snap.docChanges().forEach((ch) => {
+                if (ch.type !== 'added') return;
+                const m = ch.doc.data({ serverTimestamps: 'estimate' });
+                if (!m.createdAt || Date.now() - m.createdAt.toMillis() > 60000) return;
+                if (!me || m.uid === me.uid || !mentionsMe(m.text)) return;
+                notifyMention(gid, m);
+            });
+        }, () => { delete notifUnsubs[gid]; });
+}
+
+function playMentionSound() {
+    try {
+        mentionSound.currentTime = 0;
+        const p = mentionSound.play();
+        if (p && p.catch) p.catch(() => {});
+    } catch (_) { /* ignore */ }
+}
+
+let toastTimer = null;
+function showToast(text, onClick) {
+    let t = $('toast');
+    if (!t) {
+        t = document.createElement('button');
+        t.id = 'toast';
+        t.type = 'button';
+        document.body.append(t);
+    }
+    t.textContent = text;
+    t.hidden = false;
+    t.onclick = () => { t.hidden = true; if (onClick) onClick(); };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 7000);
+}
+
+function notifyMention(gid, m) {
+    playMentionSound();
+    const g = groups[gid];
+    const title = nameOf(m.uid, m.username) + ' mentioned you in ' + (g ? g.name : 'a group');
+    if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+            const n = new Notification(title, { body: (m.text || '').slice(0, 140), tag: 'acecord-' + gid });
+            n.onclick = () => { window.focus(); selectGroup(gid); n.close(); };
+        } catch (_) { /* some phones don't allow this */ }
+    } else if (gid !== activeGid) {
+        showToast(title, () => selectGroup(gid));
+    }
+}
+
+// Ask for permission to show desktop notifications (once, after your first click)
+let askedNotify = false;
+document.addEventListener('click', () => {
+    if (askedNotify || !me) return;
+    askedNotify = true;
+    if ('Notification' in window && Notification.permission === 'default') {
+        try { Notification.requestPermission(); } catch (_) { /* ignore */ }
+    }
+});
 
 // ---------- Reactions ----------
 function renderReactions(row) {
@@ -1184,6 +1428,8 @@ async function doLogout() {
     closeEditors();
     if (stopMyGroups) stopMyGroups();
     Object.values(groupUnsubs).forEach((stop) => stop());
+    Object.values(notifUnsubs).forEach((stop) => stop());
+    notifUnsubs = {};
     if (stopMessages) stopMessages();
     if (stopMembers) stopMembers();
     if (stopUsers) stopUsers();
@@ -1216,4 +1462,4 @@ $('pf-logout').onclick = doLogout;
 const stopAuthWatch = auth.onAuthStateChanged((user) => {
     stopAuthWatch();                 // only look at the initial state
     if (user) enterChat().catch(() => {});
-});
+});
