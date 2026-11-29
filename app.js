@@ -20,8 +20,17 @@ const lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { retur
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* ignore */ } };
 
 // Firebase logs in with email, so the username is turned into a fake email behind the scenes.
-// No email is ever sent. (Keep this domain the same as in the Firestore rules.)
-const toEmail = (u) => `${u.toLowerCase()}@chatroom.app`;
+// No email is ever sent to it. (Keep this domain the same as in the Firestore rules.)
+// Once someone links a real email (Settings), their login email becomes the real one and the
+// "usernames" collection remembers which email belongs to which username.
+const FAKE_DOMAIN = '@chatroom.app';
+const toEmail = (u) => `${u.toLowerCase()}${FAKE_DOMAIN}`;
+const hasRealEmail = (user) => !!user && !!user.email && !user.email.endsWith(FAKE_DOMAIN);
+const usernameRef = (u) => db.collection('usernames').doc(u);
+const maskEmail = (e) => {
+    const [name, domain] = String(e).split('@');
+    return (name ? name[0] : '') + '***@' + (domain || '');
+};
 
 // Sound played when someone @mentions you (keep acecordnotif.mp3 next to index.html)
 const mentionSound = new Audio('acecordnotif.mp3');
@@ -30,7 +39,10 @@ mentionSound.preload = 'auto';
 // ---------- Login / signup UI ----------
 const keyWrap = $('key-wrap');
 
-function showMsg(text) { $('auth-msg').textContent = text; }
+function showMsg(text, ok) {
+    $('auth-msg').textContent = text;
+    $('auth-msg').classList.toggle('ok', !!ok);
+}
 
 function readInputs() {
     return { username: $('username').value.trim().toLowerCase(), password: $('password').value };
@@ -45,16 +57,20 @@ function inputsOk({ username, password }) {
     return true;
 }
 
-async function run(action) {
+// thrown when the password was right but the account still needs its 2-step email check
+class TwoFactorPending extends Error {}
+
+async function run(action, fresh) {
     $('login-btn').disabled = true;
     $('signup-btn').disabled = true;
     try {
         await action();
-        await enterChat();
+        await enterChat(fresh);
         $('key').value = '';
         $('password').value = '';
         keyWrap.hidden = true;
     } catch (err) {
+        if (err instanceof TwoFactorPending) return;     // the 2-step screen is showing instead
         showMsg(err.message || 'Something went wrong.');
     } finally {
         $('login-btn').disabled = false;
@@ -70,7 +86,7 @@ $('auth-form').onsubmit = (e) => {
     $('key').value = '';
     const v = readInputs();
     if (!inputsOk(v)) return;
-    run(() => logIn(v.username, v.password));
+    run(() => logIn(v.username, v.password), true);
 };
 
 // Create Account button: first click asks for the key, second click signs up
@@ -89,8 +105,46 @@ $('signup-btn').onclick = () => {
     run(() => signUp(v.username, v.password, key));
 };
 
+// Forgot password: sends a reset email to the email linked to the username you typed.
+// The answer is always the same, so nobody can use this to find out which usernames exist.
+$('forgot-btn').onclick = async () => {
+    showMsg('');
+    keyWrap.hidden = true;
+    $('key').value = '';
+    const username = $('username').value.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(username)) {
+        showMsg('Type your username in the box above first, then click Forgot password.');
+        return;
+    }
+    const generic = 'If that username has a linked email, a reset link is on its way. Check your inbox and spam folder.';
+    $('forgot-btn').disabled = true;
+    try {
+        let email = null;
+        try {
+            const s = await usernameRef(username).get();
+            if (s.exists) email = s.data().email;
+        } catch (_) { /* rules not published yet: treated as "no linked email" */ }
+        if (email && !email.endsWith(FAKE_DOMAIN)) await auth.sendPasswordResetEmail(email);
+        showMsg(generic, true);
+    } catch (err) {
+        if (err.code === 'auth/user-not-found') showMsg(generic, true);
+        else if (err.code === 'auth/too-many-requests') showMsg('Too many attempts. Try again later.');
+        else showMsg(err.message || 'Something went wrong.');
+    } finally {
+        $('forgot-btn').disabled = false;
+    }
+};
+
 // ---------- Accounts ----------
 async function signUp(username, password, key) {
+    // usernames are claimed in the "usernames" collection, so they stay unique even after
+    // somebody links a real email (which frees up their made-up one)
+    try {
+        if ((await usernameRef(username).get()).exists) throw new Error('That username is taken.');
+    } catch (e) {
+        if (e.code !== 'permission-denied') throw e;      // rules not published yet: use the old check below
+    }
+
     let cred;
     try {
         cred = await auth.createUserWithEmailAndPassword(toEmail(username), password);
@@ -110,18 +164,41 @@ async function signUp(username, password, key) {
     }
 
     await createProfile(cred.user.uid, username);
+    usernameRef(username).set({ uid: cred.user.uid, email: toEmail(username) }).catch(() => {});
 }
 
-async function logIn(username, password) {
+// Works out which login emails to try for a username: the linked real email (if there is one),
+// then the made-up one. Trying both means nobody gets locked out while a new email is still
+// waiting to be verified.
+async function loginEmails(username) {
+    const list = [];
     try {
-        await auth.signInWithEmailAndPassword(toEmail(username), password);
-    } catch (e) {
-        if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-login-credentials'].includes(e.code)) {
-            throw new Error('Wrong username or password.');
+        const s = await usernameRef(username).get();
+        if (s.exists && s.data().email) list.push(s.data().email);
+    } catch (_) { /* rules not published yet: just use the old way */ }
+    const plain = toEmail(username);
+    if (!list.includes(plain)) list.push(plain);
+    return list;
+}
+
+const BAD_LOGIN = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-login-credentials'];
+
+async function logIn(username, password) {
+    lsSet('twofaOk', '');                    // a fresh password login always goes through 2-step again
+    const emails = await loginEmails(username);
+    let last = null;
+    for (const email of emails) {
+        try {
+            await auth.signInWithEmailAndPassword(email, password);
+            return;
+        } catch (e) {
+            last = e;
+            if (!BAD_LOGIN.includes(e.code)) break;      // a different problem: no point trying the next email
         }
-        if (e.code === 'auth/too-many-requests') throw new Error('Too many attempts. Try again later.');
-        throw e;
     }
+    if (last && BAD_LOGIN.includes(last.code)) throw new Error('Wrong username or password.');
+    if (last && last.code === 'auth/too-many-requests') throw new Error('Too many attempts. Try again later.');
+    throw last;
 }
 
 // Hands out the next user ID (1000, 1001, ...) and saves the profile in one step.
@@ -133,6 +210,96 @@ async function createProfile(uid, username) {
         tx.update(counterRef, { n: n + 1 });
         tx.set(userRef, { username, userNumber: n });
     });
+}
+
+// ---------- 2-step authentication (email sign-in link) ----------
+// If 2-step is on, after the password is right we email a one-time sign-in link to the linked
+// email. The account only opens once that link is clicked in this browser.
+const twoFactorTrusted = (uid) => (lsGet('twofaOk') || '').split(':')[0] === uid;
+const trustThisBrowser = (uid) => lsSet('twofaOk', uid + ':' + Date.now());
+
+async function sendTwoFactorEmail(email) {
+    await auth.sendSignInLinkToEmail(email, { url: location.origin + location.pathname, handleCodeInApp: true });
+    lsSet('twofaEmail', email);
+}
+
+function twoFactorError(err) {
+    if (err.code === 'auth/too-many-requests') return 'Too many emails. Try again later.';
+    if (err.code === 'auth/operation-not-allowed') {
+        return 'Email link sign-in is turned off in Firebase (Authentication > Sign-in method > Email/Password > Email link).';
+    }
+    if (err.code === 'auth/unauthorized-continue-uri') {
+        return 'Add this website to Authentication > Settings > Authorized domains in Firebase.';
+    }
+    return err.message || 'Something went wrong.';
+}
+
+function setTf(text, ok) {
+    $('tf-msg').textContent = text;
+    $('tf-msg').classList.toggle('ok', !!ok);
+}
+
+function showTwoFactor(email, sendNow) {
+    $('auth-form').hidden = true;
+    $('tf-card').hidden = false;
+    $('password').value = '';
+    $('tf-text').textContent = 'Open the sign-in link we email to ' + maskEmail(email) + ' in this browser to finish logging in.';
+    $('tf-send').disabled = false;
+    if (sendNow) sendTwoFactorNow();
+    else setTf('Press Resend Email to get a new sign-in link.');
+}
+
+async function sendTwoFactorNow() {
+    const user = auth.currentUser;
+    if (!user) return;
+    $('tf-send').disabled = true;
+    setTf('Sending…');
+    try {
+        await sendTwoFactorEmail(user.email);
+        setTf('Email sent. Open the link in this browser.', true);
+        setTimeout(() => { $('tf-send').disabled = false; }, 30000);     // small wait before resending
+    } catch (err) {
+        $('tf-send').disabled = false;
+        setTf(twoFactorError(err));
+    }
+}
+
+function resetAuthScreen() {
+    $('tf-card').hidden = true;
+    $('auth-form').hidden = false;
+    $('password').value = '';
+    showMsg('');
+}
+
+$('tf-send').onclick = sendTwoFactorNow;
+$('tf-cancel').onclick = async () => {
+    await auth.signOut().catch(() => {});
+    resetAuthScreen();
+};
+
+// The tab where the link gets opened tells the waiting tab (same browser) that it can go in.
+window.addEventListener('storage', (e) => {
+    if (e.key !== 'twofaOk' || !e.newValue || $('tf-card').hidden) return;
+    const user = auth.currentUser;
+    if (user && twoFactorTrusted(user.uid)) enterChat().catch(() => {});
+});
+
+// This page was opened from the emailed link
+async function finishEmailLinkSignIn() {
+    const clean = () => { try { history.replaceState(null, '', location.pathname); } catch (_) { /* ignore */ } };
+    let email = lsGet('twofaEmail');
+    if (!email) email = (prompt('Type your email address to finish signing in:') || '').trim();
+    if (!email) { clean(); return; }
+    try {
+        const cred = await auth.signInWithEmailLink(email, location.href);
+        trustThisBrowser(cred.user.uid);
+        clean();
+        await enterChat();
+    } catch (err) {
+        clean();
+        $('auth-screen').hidden = false;
+        showMsg(err instanceof TwoFactorPending ? '' : 'That sign-in link is invalid or has expired. Log in again.');
+    }
 }
 
 // ---------- Chat: shared bits ----------
@@ -208,7 +375,7 @@ const groupRef = (gid) => db.collection('groups').doc(gid);
 const inviteRef = (code) => db.collection('invites').doc(code);
 const messageRef = (mid) => groupRef(activeGid).collection('messages').doc(mid);
 
-async function enterChat() {
+async function enterChat(fresh) {
     const user = auth.currentUser;
     if (!user) return;
 
@@ -224,13 +391,23 @@ async function enterChat() {
         snap = await db.collection('users').doc(user.uid).get();
     }
 
-    // keep the profile username in step with the login name (after a username change)
-    const handle = user.email.split('@')[0];
-    if (snap.data().username !== handle) {
-        try {
-            await db.collection('users').doc(user.uid).update({ username: handle });
-            snap = await db.collection('users').doc(user.uid).get();
-        } catch (_) { /* leave it as it is */ }
+    // keep the profile username in step with the login name (after a username change).
+    // Only for accounts that still log in with the made-up email: once a real email is linked,
+    // the profile is the one that knows the username.
+    if (!hasRealEmail(user)) {
+        const handle = user.email.split('@')[0];
+        if (snap.data().username !== handle) {
+            try {
+                await db.collection('users').doc(user.uid).update({ username: handle });
+                snap = await db.collection('users').doc(user.uid).get();
+            } catch (_) { /* leave it as it is */ }
+        }
+    }
+
+    // 2-step authentication: the emailed link has to be opened in this browser first
+    if (snap.data().twoFactor && hasRealEmail(user) && !twoFactorTrusted(user.uid)) {
+        showTwoFactor(user.email, !!fresh);
+        throw new TwoFactorPending();
     }
     me = { uid: user.uid, ...snap.data() };
 
@@ -275,6 +452,7 @@ function listenUsers() {
         refreshAvatars();
         if (!$('user-modal').hidden) renderUserProfile();
         if (!$('profile-modal').hidden) refreshProfileExtras();
+        if (!$('settings-modal').hidden) renderEmailRows();
     }, (err) => console.error('Users listener failed:', err));
 }
 
@@ -1185,7 +1363,7 @@ async function deleteMessage(mid) {
 // the group's "chunks" collection. It is only downloaded when someone presses Load / View.
 const FILE_TYPES = { mp4: 'video/mp4', mov: 'video/quicktime', txt: 'text/plain' };
 const FILE_TYPES_OK = Object.values(FILE_TYPES);
-const MAX_FILE_BYTES = 10 * 1024 * 1024;     // keep the same number in the Firestore rules
+const MAX_FILE_BYTES = 30 * 1024 * 1024;     // keep the same number in the Firestore rules
 const CHUNK_BYTES = 512 * 1024;
 const fileCache = new Map();                 // file id -> Blob (so it's only downloaded once)
 let pendingFile = null;
@@ -1927,18 +2105,37 @@ $('avatar-file').onchange = async () => {
     }
 };
 
-// ---------- Settings window (change username / password) ----------
+// ---------- Settings window (username, email, 2-step, password) ----------
 function setMsg(el, text, ok) {
     el.textContent = text || '';
     el.classList.toggle('ok', !!ok);
 }
 
 function closeEditors() {
-    $('st-user-form').hidden = true;
-    $('st-pass-form').hidden = true;
-    ['st-new-user', 'st-user-pass', 'st-pass-cur', 'st-pass-new', 'st-pass-new2'].forEach((id) => { $(id).value = ''; });
-    setMsg($('st-user-msg'), '');
-    setMsg($('st-pass-msg'), '');
+    ['st-user-form', 'st-email-form', 'st-2fa-form', 'st-pass-form'].forEach((id) => { $(id).hidden = true; });
+    ['st-new-user', 'st-user-pass', 'st-new-email', 'st-email-pass', 'st-2fa-pass',
+        'st-pass-cur', 'st-pass-new', 'st-pass-new2'].forEach((id) => { $(id).value = ''; });
+    ['st-user-msg', 'st-email-msg', 'st-2fa-msg', 'st-pass-msg'].forEach((id) => setMsg($(id), ''));
+}
+
+// Email row + 2-step row (the 2-step row only shows once a real email is linked)
+function renderEmailRows() {
+    const user = auth.currentUser;
+    if (!me || !user) return;
+    const linked = hasRealEmail(user);
+    const pending = lsGet('pendingEmail') || '';
+    if (linked && pending && user.email === pending) lsSet('pendingEmail', '');
+
+    $('st-email').textContent = linked
+        ? user.email
+        : (pending ? 'Waiting for you to verify ' + pending : 'Not linked');
+    $('st-edit-email').textContent = linked ? 'Change' : 'Link';
+
+    const on = !!(usersById[me.uid] && usersById[me.uid].twoFactor);
+    $('st-2fa-row').hidden = !linked;
+    $('st-2fa-value').textContent = on ? 'On' : 'Off';
+    $('st-2fa-toggle').textContent = on ? 'Turn off' : 'Turn on';
+    if (!linked) $('st-2fa-form').hidden = true;
 }
 
 function openSettings() {
@@ -1946,7 +2143,10 @@ function openSettings() {
     $('st-username').textContent = '@' + me.username;
     $('st-id').textContent = '#' + me.userNumber;
     closeEditors();
+    renderEmailRows();
     $('settings-modal').hidden = false;
+    // pick up an email that was just verified (can fail if the login needs refreshing: ignore)
+    if (auth.currentUser) auth.currentUser.reload().then(renderEmailRows).catch(() => {});
 }
 
 function closeSettings() {
@@ -1963,12 +2163,24 @@ $('st-edit-user').onclick = () => {
     closeEditors();
     if (wasClosed) { $('st-user-form').hidden = false; $('st-new-user').focus(); }
 };
+$('st-edit-email').onclick = () => {
+    const wasClosed = $('st-email-form').hidden;
+    closeEditors();
+    if (wasClosed) { $('st-email-form').hidden = false; $('st-new-email').focus(); }
+};
+$('st-2fa-toggle').onclick = () => {
+    const wasClosed = $('st-2fa-form').hidden;
+    closeEditors();
+    if (wasClosed) { $('st-2fa-form').hidden = false; $('st-2fa-pass').focus(); }
+};
 $('st-edit-pass').onclick = () => {
     const wasClosed = $('st-pass-form').hidden;
     closeEditors();
     if (wasClosed) { $('st-pass-form').hidden = false; $('st-pass-cur').focus(); }
 };
 $('st-user-cancel').onclick = closeEditors;
+$('st-email-cancel').onclick = closeEditors;
+$('st-2fa-cancel').onclick = closeEditors;
 $('st-pass-cancel').onclick = closeEditors;
 
 // proves it's really you before changing anything sensitive
@@ -2001,21 +2213,47 @@ $('st-user-form').onsubmit = async (e) => {
     $('st-user-save').disabled = true;
     try {
         const user = await reauth(pass);
+
         try {
-            await user.updateEmail(toEmail(next));
+            if ((await usernameRef(next).get()).exists) throw new Error('That username is taken.');
         } catch (err) {
-            if (err.code === 'auth/email-already-in-use') throw new Error('That username is taken.');
-            if (err.code === 'auth/operation-not-allowed') {
-                throw new Error('Firebase is blocking username changes. Turn off "Email enumeration protection" in Firebase (Authentication > Settings), then try again.');
+            if (err.code !== 'permission-denied') throw err;     // rules not published yet: old check below
+        }
+
+        if (hasRealEmail(user)) {
+            // the login email is the real one, so only the profile and the lookup entry change
+            const batch = db.batch();
+            batch.delete(usernameRef(me.username));
+            batch.set(usernameRef(next), { uid: me.uid, email: user.email });
+            batch.update(db.collection('users').doc(me.uid), { username: next });
+            try {
+                await batch.commit();
+            } catch (err) {
+                throw new Error(err.code === 'permission-denied'
+                    ? 'Could not change the username. Make sure the new rules are published in Firebase.'
+                    : err.message);
             }
-            throw err;
+        } else {
+            try {
+                await user.updateEmail(toEmail(next));
+            } catch (err) {
+                if (err.code === 'auth/email-already-in-use') throw new Error('That username is taken.');
+                if (err.code === 'auth/operation-not-allowed') {
+                    throw new Error('Firebase is blocking username changes. Turn off "Email enumeration protection" in Firebase (Authentication > Settings), then try again.');
+                }
+                throw err;
+            }
+            await user.getIdToken(true);                 // refresh so the database sees the new login name
+            try {
+                await db.collection('users').doc(me.uid).update({ username: next });
+            } catch (err) {
+                throw new Error('Your login name changed, but your profile did not update yet. Refresh the page to finish.');
+            }
+            // keep the lookup entry in step (best effort)
+            usernameRef(me.username).delete().catch(() => {});
+            usernameRef(next).set({ uid: me.uid, email: toEmail(next) }).catch(() => {});
         }
-        await user.getIdToken(true);                 // refresh so the database sees the new login name
-        try {
-            await db.collection('users').doc(me.uid).update({ username: next });
-        } catch (err) {
-            throw new Error('Your login name changed, but your profile did not update yet. Refresh the page to finish.');
-        }
+
         me.username = next;
         $('st-username').textContent = '@' + next;
         $('pf-username').textContent = '@' + next;
@@ -2028,6 +2266,97 @@ $('st-user-form').onsubmit = async (e) => {
         setMsg(msg, err.message || 'Something went wrong.');
     } finally {
         $('st-user-save').disabled = false;
+    }
+};
+
+// Link (or change) the email. Firebase emails a verification link; the login email only
+// switches once that link is clicked. The lookup entry is saved first, so logging in by
+// username keeps working afterwards.
+$('st-email-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('st-email-msg');
+    setMsg(msg, '');
+    const email = $('st-new-email').value.trim().toLowerCase();
+    const pass = $('st-email-pass').value;
+
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { setMsg(msg, 'Enter a valid email address.'); return; }
+    if (email.endsWith(FAKE_DOMAIN)) { setMsg(msg, 'Use your real email address.'); return; }
+    if (!pass) { setMsg(msg, 'Enter your current password.'); return; }
+
+    $('st-email-save').disabled = true;
+    try {
+        const user = await reauth(pass);
+        if (user.email === email) throw new Error('That email is already linked.');
+
+        try {
+            await usernameRef(me.username).set({ uid: me.uid, email });
+        } catch (err) {
+            throw new Error(err.code === 'permission-denied'
+                ? 'Could not save it. Make sure the new rules are published in Firebase.'
+                : err.message);
+        }
+
+        try {
+            await user.verifyBeforeUpdateEmail(email, { url: location.origin + location.pathname });
+        } catch (err) {
+            // put the lookup entry back the way it was
+            await usernameRef(me.username).set({ uid: me.uid, email: user.email }).catch(() => {});
+            if (err.code === 'auth/email-already-in-use') throw new Error('That email is already used by another account.');
+            if (err.code === 'auth/operation-not-allowed') {
+                throw new Error('Firebase is blocking this. Turn off "Email enumeration protection" in Firebase (Authentication > Settings), then try again.');
+            }
+            if (err.code === 'auth/unauthorized-continue-uri') {
+                throw new Error('Add this website to Authentication > Settings > Authorized domains in Firebase.');
+            }
+            if (err.code === 'auth/too-many-requests') throw new Error('Too many attempts. Try again later.');
+            throw err;
+        }
+
+        lsSet('pendingEmail', email);
+        renderEmailRows();
+        $('st-email-pass').value = '';
+        setMsg(msg, 'Verification link sent to ' + email + '. Click it, then log in again.', true);
+        setTimeout(() => { if (!$('st-email-form').hidden) closeEditors(); }, 4000);
+    } catch (err) {
+        setMsg(msg, err.message || 'Something went wrong.');
+    } finally {
+        $('st-email-save').disabled = false;
+    }
+};
+
+// Turn 2-step on or off (asks for your password first)
+$('st-2fa-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('st-2fa-msg');
+    setMsg(msg, '');
+    const pass = $('st-2fa-pass').value;
+    if (!pass) { setMsg(msg, 'Enter your current password.'); return; }
+    const turnOn = !(usersById[me.uid] && usersById[me.uid].twoFactor);
+
+    $('st-2fa-save').disabled = true;
+    try {
+        const user = await reauth(pass);
+        if (turnOn) {
+            if (!hasRealEmail(user)) throw new Error('Link an email first.');
+            // sending a test link proves email sign-in works, so you can't lock yourself out
+            try { await sendTwoFactorEmail(user.email); }
+            catch (err) { throw new Error(twoFactorError(err)); }
+        }
+        try {
+            await db.collection('users').doc(me.uid).update({ twoFactor: turnOn });
+        } catch (err) {
+            throw new Error(err.code === 'permission-denied'
+                ? 'Could not save it. Make sure the new rules are published in Firebase.'
+                : err.message);
+        }
+        if (turnOn) trustThisBrowser(me.uid);            // you are already signed in here
+        $('st-2fa-pass').value = '';
+        setMsg(msg, turnOn ? '2-step is on. We emailed a test link, you can ignore it.' : '2-step is off.', true);
+        setTimeout(() => { if (!$('st-2fa-form').hidden) closeEditors(); }, 2200);
+    } catch (err) {
+        setMsg(msg, err.message || 'Something went wrong.');
+    } finally {
+        $('st-2fa-save').disabled = false;
     }
 };
 
@@ -2333,6 +2662,7 @@ async function doLogout() {
     groupUnsubs = {};
     clearInterval(beatTimer);
     clearInterval(tickTimer);
+    lsSet('twofaOk', '');                    // next login has to do 2-step again
     await auth.signOut();
     me = null;
     usersById = {};
@@ -2350,12 +2680,13 @@ async function doLogout() {
     $('welcome-screen').hidden = true;
     $('chat-screen').hidden = true;
     $('auth-screen').hidden = false;
-    $('password').value = '';
+    resetAuthScreen();
 }
 $('pf-logout').onclick = doLogout;
 
 // ---------- Auto-login if a session already exists ----------
 const stopAuthWatch = auth.onAuthStateChanged((user) => {
     stopAuthWatch();                 // only look at the initial state
+    if (auth.isSignInWithEmailLink(location.href)) { finishEmailLinkSignIn(); return; }   // opened from the 2-step email
     if (user) enterChat().catch(() => {});
-});
+});

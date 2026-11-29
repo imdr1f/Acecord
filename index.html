@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Acecord</title>
-    <link rel="icon" type="image/x-icon" href="favicon.ico">
+    <link rel="icon" type="image/x-icon" href="flavicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Anton&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -39,8 +39,18 @@
 
         <button id="login-btn" type="submit" class="big">Login</button>
         <button id="signup-btn" type="button">Create Account</button>
+        <button id="forgot-btn" type="button" class="forgot">Forgot password?</button>
         <p id="auth-msg" class="msg"></p>
     </form>
+
+    <!-- 2-step check (shown after the password when 2-step is on) -->
+    <div id="tf-card" class="card" hidden>
+        <h2 class="tf-title">2-Step Verification</h2>
+        <p id="tf-text" class="tf-text"></p>
+        <button id="tf-send" type="button">Resend Email</button>
+        <button id="tf-cancel" type="button" class="forgot">Cancel</button>
+        <p id="tf-msg" class="msg"></p>
+    </div>
 </main>
 
 <!-- Chat -->
@@ -184,6 +194,41 @@
                 <div class="st-actions">
                     <button id="st-user-cancel" type="button" class="st-ghost">Cancel</button>
                     <button id="st-user-save" type="submit" class="st-save">Save</button>
+                </div>
+            </form>
+
+            <!-- Email (used for Forgot password and 2-step) -->
+            <div class="st-row">
+                <div class="st-info">
+                    <div class="st-label">Email</div>
+                    <div id="st-email" class="st-value">Not linked</div>
+                </div>
+                <button id="st-edit-email" type="button" class="st-edit">Link</button>
+            </div>
+            <form id="st-email-form" class="st-editor" hidden>
+                <input id="st-new-email" type="email" placeholder="Email address" autocomplete="email" maxlength="120">
+                <input id="st-email-pass" type="password" placeholder="Current password" autocomplete="current-password">
+                <p id="st-email-msg" class="msg"></p>
+                <div class="st-actions">
+                    <button id="st-email-cancel" type="button" class="st-ghost">Cancel</button>
+                    <button id="st-email-save" type="submit" class="st-save">Send link</button>
+                </div>
+            </form>
+
+            <!-- 2-step authentication (only shown once an email is linked) -->
+            <div id="st-2fa-row" class="st-row" hidden>
+                <div class="st-info">
+                    <div class="st-label">2-Step Authentication</div>
+                    <div id="st-2fa-value" class="st-value">Off</div>
+                </div>
+                <button id="st-2fa-toggle" type="button" class="st-edit">Turn on</button>
+            </div>
+            <form id="st-2fa-form" class="st-editor" hidden>
+                <input id="st-2fa-pass" type="password" placeholder="Current password" autocomplete="current-password">
+                <p id="st-2fa-msg" class="msg"></p>
+                <div class="st-actions">
+                    <button id="st-2fa-cancel" type="button" class="st-ghost">Cancel</button>
+                    <button id="st-2fa-save" type="submit" class="st-save">Confirm</button>
                 </div>
             </form>
 
@@ -338,4 +383,4 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="app.js"></script>
 </body>
-</html>
+</html>
