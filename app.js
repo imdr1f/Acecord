@@ -50,7 +50,7 @@ function readInputs() {
 
 function inputsOk({ username, password }) {
     if (!/^[a-z0-9_]{3,20}$/.test(username)) {
-        showMsg('Username: 3-20 characters, letters, numbers and _ only.');
+        showMsg('Username: 3-20 characters, Latin letters (A-Z), numbers and _ only.');
         return false;
     }
     if (!password) { showMsg('Enter a password.'); return false; }
@@ -495,6 +495,7 @@ function renderMembers() {
 
 function refreshAvatars() {
     document.querySelectorAll('img.avatar[data-uid]').forEach((img) => {
+        if (img.id === 'pf-avatar' && pf.avatar) return;      // unsaved picture being previewed
         const src = avatarOf(img.dataset.uid);
         if (img.getAttribute('src') !== src) img.src = src;
     });
@@ -593,6 +594,7 @@ function selectGroup(gid) {
     if (gid === activeGid && stopMessages) { renderGroups(); return; }
     activeGid = gid;
     clearReply();
+    closeMentionMenu();
     lsSet('lastGroup', gid);
     $('welcome-screen').hidden = true;
     $('group-view').hidden = false;
@@ -1015,7 +1017,12 @@ function toolIcon(src) {
     return i;
 }
 
-// Shows message text, with @username pieces highlighted
+const isKnownUsername = (name) => {
+    const n = String(name).toLowerCase();
+    return Object.values(usersById).some((u) => u.username === n);
+};
+
+// Shows message text, with @username pieces highlighted (only real usernames)
 function renderText(el, text) {
     // finds web links (http/https only) and @username pieces
     const re = /https?:\/\/[^\s<>"]+|@[A-Za-z0-9_]{3,20}(?![A-Za-z0-9_])/gi;
@@ -1026,6 +1033,7 @@ function renderText(el, text) {
         let piece = m[0];
         if (piece[0] === '@') {
             if (start > 0 && /[A-Za-z0-9_]/.test(text[start - 1])) continue;   // part of a word or email
+            if (!isKnownUsername(piece.slice(1))) continue;                      // not a real user: plain text
             if (start > last) el.append(document.createTextNode(text.slice(last, start)));
             const tag = document.createElement('span');
             tag.className = 'mention' + (me && piece.slice(1).toLowerCase() === me.username ? ' me' : '');
@@ -1972,47 +1980,32 @@ $('up-close').onclick = closeUserProfile;
 $('user-modal').onclick = (e) => { if (e.target === $('user-modal')) closeUserProfile(); };
 
 // ---------- Edit profile window ----------
-async function saveDisplayName() {
-    if (!me) return;
-    const val = $('pf-name').value.trim();
-    const current = nameOf(me.uid, me.username);
-    if (!val) { $('pf-name').value = current; return; }
-    if (val === current) return;
-    try {
-        await db.collection('users').doc(me.uid).update({ displayName: val });
-    } catch (err) {
-        alert(err.code === 'permission-denied'
-            ? 'Could not save your name. Make sure the rules are published in Firebase.'
-            : err.message);
-        $('pf-name').value = current;
+// Nothing in this window is sent until "Save Profile" is pressed. Closing the window
+// (X, clicking outside, Esc) throws the changes away.
+const pf = { avatar: null, effect: null };      // picture / effect picked but not saved yet
+
+// Display names may only use Latin letters (digits, spaces, punctuation and emoji are fine)
+function isLatinText(s) {
+    for (const ch of String(s)) {
+        if (/\p{L}/u.test(ch) && !/\p{Script=Latin}/u.test(ch)) return false;
     }
+    return true;
 }
 
-// Bio (max 500 characters)
 const myBio = () => (usersById[me.uid] && usersById[me.uid].bio) || '';
-
-async function saveBio() {
-    if (!me) return;
-    const val = $('pf-bio').value.trim().slice(0, 500);
-    if (val === myBio()) return;
-    try {
-        await db.collection('users').doc(me.uid).update({ bio: val });
-    } catch (err) {
-        alert(err.code === 'permission-denied'
-            ? 'Could not save your bio. Make sure the new rules are published in Firebase.'
-            : err.message);
-        $('pf-bio').value = myBio();
-        updateBioCount();
-    }
-}
+const NAME_COOLDOWN_MS = 60 * 60 * 1000;     // display name: one change per hour (keep the same in the Firestore rules)
+const nameWaitMs = () => {
+    const t = usersById[me.uid] && usersById[me.uid].displayNameChangedAt;
+    return t ? Math.max(0, t.toMillis() + NAME_COOLDOWN_MS - Date.now()) : 0;
+};
+const myEffect = () => (usersById[me.uid] && usersById[me.uid].effect) || '';
 
 function updateBioCount() {
     $('pf-bio-count').textContent = $('pf-bio').value.length + '/500';
 }
 $('pf-bio').oninput = updateBioCount;
-$('pf-bio').onchange = saveBio;
 
-// Profile effects: pick one (or None) and it saves straight away
+// Profile effects: picking one only highlights it, it is saved with Save Profile
 function buildEffectPicker() {
     const box = $('pf-effects');
     box.innerHTML = '';
@@ -2037,7 +2030,7 @@ function buildEffectPicker() {
         const text = document.createElement('span');
         text.textContent = label;
         b.append(text);
-        b.onclick = () => chooseEffect(id);
+        b.onclick = () => { pf.effect = id; markEffect(id); };
         box.append(b);
     });
 }
@@ -2049,46 +2042,82 @@ function markEffect(id) {
     });
 }
 
-async function chooseEffect(id) {
-    markEffect(id);
-    try {
-        await db.collection('users').doc(me.uid).update({ effect: id });
-    } catch (err) {
-        markEffect((usersById[me.uid] && usersById[me.uid].effect) || '');
-        alert(err.code === 'permission-denied'
-            ? 'Could not save the effect. Make sure the new rules are published in Firebase.'
-            : err.message);
-    }
-}
-
-// keeps the picker in step with the saved profile
+// keeps the picker in step with the saved profile (unless you have picked something new)
 function refreshProfileExtras() {
-    markEffect((usersById[me.uid] && usersById[me.uid].effect) || '');
+    markEffect(pf.effect !== null ? pf.effect : myEffect());
 }
 
 function openProfile() {
     if (!me) return;
+    pf.avatar = null;
+    pf.effect = null;
     $('pf-name').value = nameOf(me.uid, me.username);
     $('pf-bio').value = myBio();
+    $('pf-avatar').src = (usersById[me.uid] && usersById[me.uid].avatar) || DEFAULT_AVATAR;
+    $('pf-msg').textContent = '';
+    $('pf-msg').classList.remove('ok');
+    $('pf-save').disabled = false;
     updateBioCount();
     refreshProfileExtras();
     $('profile-modal').hidden = false;
     $('pf-name').focus();
 }
 
-async function closeProfile() {
+// closing = cancel: nothing is sent
+function closeProfile() {
     $('profile-modal').hidden = true;
-    await saveDisplayName();
-    await saveBio();
+    pf.avatar = null;
+    pf.effect = null;
+    $('pf-avatar').src = (me && usersById[me.uid] && usersById[me.uid].avatar) || DEFAULT_AVATAR;
+}
+
+// The database rules accept one kind of change per update, so each changed field is its own request.
+// Only fields that actually changed are sent.
+async function saveProfile() {
+    if (!me) return;
+    const msg = $('pf-msg');
+    const fail = (t) => { msg.textContent = t; msg.classList.remove('ok'); };
+    msg.textContent = '';
+
+    const name = $('pf-name').value.trim();
+    const bio = $('pf-bio').value.trim().slice(0, 500);
+    if (!name) { fail('Enter a display name.'); return; }
+    if (!isLatinText(name)) { fail('Display names can only use Latin letters (A-Z).'); return; }
+
+    const changes = [];
+    if (name !== nameOf(me.uid, me.username)) {
+        const wait = nameWaitMs();
+        if (wait > 0) {
+            fail('You can change your display name again in ' + Math.ceil(wait / 60000) + ' min. Nothing was saved.');
+            return;
+        }
+        changes.push({ displayName: name, displayNameChangedAt: serverTime() });
+    }
+    if (bio !== myBio()) changes.push({ bio });
+    if (pf.effect !== null && pf.effect !== myEffect()) changes.push({ effect: pf.effect });
+    if (pf.avatar) changes.push({ avatar: pf.avatar });
+    if (!changes.length) { closeProfile(); return; }
+
+    $('pf-save').disabled = true;
+    try {
+        for (const change of changes) await db.collection('users').doc(me.uid).update(change);
+        closeProfile();
+    } catch (err) {
+        fail(err.code === 'permission-denied'
+            ? 'Could not save. Make sure the rules are published in Firebase.'
+            : err.message);
+    } finally {
+        $('pf-save').disabled = false;
+    }
 }
 
 $('edit-profile').onclick = openProfile;
 $('pf-close').onclick = closeProfile;
+$('pf-save').onclick = saveProfile;
 $('profile-modal').onclick = (e) => { if (e.target === $('profile-modal')) closeProfile(); };
-$('pf-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pf-name').blur(); } };
-$('pf-name').onchange = saveDisplayName;
+$('pf-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); saveProfile(); } };
 
-// profile picture (saves as soon as you pick one)
+// profile picture: shows a preview only, saved with Save Profile
 $('pf-avatar-btn').onclick = () => $('avatar-file').click();
 $('avatar-file').onchange = async () => {
     const f = $('avatar-file').files[0];
@@ -2097,11 +2126,11 @@ $('avatar-file').onchange = async () => {
     try {
         const data = await cropImage(f, 50000);
         if (!data) return;
-        await db.collection('users').doc(me.uid).update({ avatar: data });
+        pf.avatar = data;
+        $('pf-avatar').src = data;
     } catch (err) {
-        alert(err.code === 'permission-denied'
-            ? 'Could not save the picture. Make sure the rules are published in Firebase.'
-            : err.message);
+        $('pf-msg').textContent = err.message;
+        $('pf-msg').classList.remove('ok');
     }
 };
 
@@ -2206,7 +2235,7 @@ $('st-user-form').onsubmit = async (e) => {
     const next = $('st-new-user').value.trim().toLowerCase();
     const pass = $('st-user-pass').value;
 
-    if (!/^[a-z0-9_]{3,20}$/.test(next)) { setMsg(msg, 'Username: 3-20 characters, letters, numbers and _ only.'); return; }
+    if (!/^[a-z0-9_]{3,20}$/.test(next)) { setMsg(msg, 'Username: 3-20 characters, Latin letters (A-Z), numbers and _ only.'); return; }
     if (next === me.username) { setMsg(msg, 'That is already your username.'); return; }
     if (!pass) { setMsg(msg, 'Enter your current password.'); return; }
 
@@ -2496,6 +2525,123 @@ $('text').addEventListener('input', typingPing);
 window.addEventListener('pagehide', clearTyping);
 // keep the cursor in the message box when the send button is pressed
 $('send-btn').addEventListener('mousedown', (e) => e.preventDefault());
+
+// ---------- @mention picker (like Discord) ----------
+// Type @ and a list of the people in this group pops up above the message bar.
+let mentionRange = null;        // { start, end } of the "@text" being typed
+let mentionItems = [];
+let mentionIndex = 0;
+
+function mentionQuery() {
+    const input = $('text');
+    const pos = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const m = input.value.slice(0, pos).match(/(^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,20})$/);
+    if (!m) return null;
+    return { start: pos - m[2].length - 1, end: pos, query: m[2].toLowerCase() };
+}
+
+function closeMentionMenu() {
+    mentionRange = null;
+    mentionItems = [];
+    $('mention-menu').hidden = true;
+}
+
+function updateMentionMenu() {
+    const q = mentionQuery();
+    if (!q || !me || !activeGid) { closeMentionMenu(); return; }
+
+    const ranked = [];
+    membersOfActive.forEach((uid) => {
+        const u = usersById[uid];
+        if (!u || !u.username) return;
+        const shown = (u.displayName || u.username);
+        const uname = u.username;
+        const dname = shown.toLowerCase();
+        let rank = -1;
+        if (!q.query) rank = 0;
+        else if (uname.startsWith(q.query)) rank = 0;
+        else if (dname.startsWith(q.query)) rank = 1;
+        else if (uname.includes(q.query) || dname.includes(q.query)) rank = 2;
+        if (rank >= 0) ranked.push({ uid, shown, username: uname, rank });
+    });
+    ranked.sort((a, b) => (a.rank - b.rank) || a.shown.localeCompare(b.shown));
+    mentionItems = ranked.slice(0, 25);
+
+    if (!mentionItems.length) { closeMentionMenu(); return; }
+    mentionRange = q;
+    mentionIndex = Math.min(mentionIndex, mentionItems.length - 1);
+    renderMentionMenu();
+}
+
+function renderMentionMenu() {
+    const box = $('mention-menu');
+    box.replaceChildren();
+    mentionItems.forEach((it, i) => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'mention-item' + (i === mentionIndex ? ' active' : '');
+        const img = document.createElement('img');
+        img.className = 'avatar';
+        img.alt = '';
+        img.src = avatarOf(it.uid);
+        const name = document.createElement('span');
+        name.className = 'mi-name';
+        name.textContent = it.shown;
+        const user = document.createElement('span');
+        user.className = 'mi-user';
+        user.textContent = '@' + it.username;
+        row.append(img, name, user);
+        row.onmouseenter = () => {
+            if (mentionIndex === i) return;
+            mentionIndex = i;
+            box.querySelectorAll('.mention-item').forEach((el, j) => el.classList.toggle('active', j === i));
+        };
+        row.onclick = () => pickMention(it);
+        box.append(row);
+    });
+    box.hidden = false;
+    const active = box.querySelector('.mention-item.active');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+}
+
+function pickMention(it) {
+    const q = mentionRange || mentionQuery();
+    if (!q) { closeMentionMenu(); return; }
+    const input = $('text');
+    const insert = '@' + it.username + ' ';
+    input.value = input.value.slice(0, q.start) + insert + input.value.slice(q.end);
+    const caret = q.start + insert.length;
+    input.setSelectionRange(caret, caret);
+    closeMentionMenu();
+    input.focus();
+    typingPing();
+}
+
+$('mention-menu').addEventListener('mousedown', (e) => e.preventDefault());   // keep the cursor in the message box
+$('text').addEventListener('input', () => { mentionIndex = 0; updateMentionMenu(); });
+$('text').addEventListener('click', updateMentionMenu);
+$('text').addEventListener('blur', closeMentionMenu);
+$('text').addEventListener('keyup', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape', 'Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
+    updateMentionMenu();
+});
+$('text').addEventListener('keydown', (e) => {
+    if ($('mention-menu').hidden || !mentionItems.length || e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const n = mentionItems.length;
+        mentionIndex = (mentionIndex + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        renderMentionMenu();
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        pickMention(mentionItems[mentionIndex]);
+    } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMentionMenu();
+    }
+});
+$('send-form').addEventListener('submit', closeMentionMenu);
 
 // ---------- Sending + commands ----------
 let noticeTimer = null;
