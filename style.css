@@ -1230,3 +1230,131 @@ body:has(#chat-screen:not([hidden])) .bg { display: none; }
 .mention-item .avatar { width: 28px; height: 28px; }
 .mi-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 15px; }
 .mi-user { margin-left: auto; padding-left: 8px; flex: none; font-size: 13px; color: #a58bd6; }
+
+/* ---------- Friends (direct messages) ---------- */
+/* the "Friends" tab at the top of the groups menu */
+.sb-friends { flex: none; padding-bottom: 12px; border-bottom: 2px solid rgba(255, 255, 255, 0.14); }
+.friends-ico {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #6a10f0;
+    color: #fff;
+}
+.unread-dot {
+    display: none;
+    flex: none;
+    width: 10px;
+    height: 10px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: #ffd978;
+    box-shadow: 0 0 6px rgba(255, 217, 120, 0.8);
+}
+.friends-tab .unread-dot { display: block; }
+.friends-tab .unread-dot[hidden] { display: none; }
+.friend-item.unread .unread-dot { display: block; }
+
+/* the Friends page: your friends on the left, the conversation on the right */
+#group-view { min-width: 0; }
+.chat-panel.friends { flex-direction: row; gap: 16px; }
+.friends-pane {
+    flex: none;
+    width: 240px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+    background: #1d0048;
+    border-radius: 22px;
+}
+.add-friend-btn {
+    flex: none;
+    height: 42px;
+    padding: 0 8px;
+    border: 3px solid #6a10f0;
+    border-radius: 21px;
+    background: none;
+    color: #a77bff;
+    font-family: var(--font);
+    font-weight: 600;
+    font-variant: small-caps;
+    font-size: 18px;
+    cursor: pointer;
+}
+.add-friend-btn:hover { background: rgba(122, 32, 255, 0.2); }
+.friends-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: #8f3dff #1a003f;
+}
+.friend-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 16px;
+    cursor: pointer;
+}
+.friend-item:hover { background: rgba(255, 255, 255, 0.08); }
+.friend-item.active { background: rgba(255, 255, 255, 0.12); box-shadow: inset 0 0 0 2px #7a20ff; }
+.friend-item .avatar { width: 36px; height: 36px; }
+.friend-info { flex: 1; min-width: 0; }
+.friend-info .m-name { max-width: 100%; font-size: 16px; }
+.friend-item.unread .m-name { color: #fff; }
+.friend-x {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: #a98bd8;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+}
+.friend-item:hover .friend-x, .friend-item.active .friend-x { opacity: 1; }
+.friend-x:hover { background: rgba(255, 107, 107, 0.25); color: #ff9ab0; }
+.friend-item.unread .unread-dot { margin-left: 0; }
+@media (hover: none) { .friend-x { opacity: 1; } }
+
+.friends-empty {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 20px;
+    text-align: center;
+    font-family: var(--font);
+    font-size: 15px;
+    color: #a58bd6;
+}
+.friends-empty p { margin: 0; max-width: 340px; }
+.friends-empty .fe-title { font-size: 26px; font-weight: 600; font-variant: small-caps; color: #b57bff; }
+
+/* small screens: the friends become a row above the conversation */
+@media (max-width: 800px) {
+    .chat-panel.friends { flex-direction: column; gap: 10px; }
+    .friends-pane { width: auto; flex-direction: row; align-items: center; padding: 8px; border-radius: 18px; }
+    .add-friend-btn { height: 40px; white-space: nowrap; }
+    .friends-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+    .friend-item { flex: none; padding: 4px 6px 4px 4px; }
+    .friend-item .m-status { display: none; }
+}

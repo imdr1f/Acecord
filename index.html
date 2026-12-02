@@ -85,6 +85,20 @@
         <div class="sb-top">
             <button id="sb-manage" type="button" class="mg-btn" hidden>Manage Group</button>
         </div>
+        <div class="sb-friends">
+            <button id="sb-friends" type="button" class="group-item friends-tab">
+                <span class="friends-ico">
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                        <circle cx="9" cy="8" r="3.6"/>
+                        <path d="M2 20c0-3.9 3.1-6.4 7-6.4s7 2.5 7 6.4z"/>
+                        <circle cx="17.5" cy="9" r="2.8" opacity="0.75"/>
+                        <path d="M17.3 13.9c2.9 0.2 4.7 2.2 4.7 6.1h-4.3c0-2.4-0.1-4.4-0.4-6.1z" opacity="0.75"/>
+                    </svg>
+                </span>
+                <span>Friends</span>
+                <i id="sb-friends-dot" class="unread-dot" hidden></i>
+            </button>
+        </div>
         <div id="group-list" class="group-list"></div>
         <div class="sb-plus-wrap">
             <button id="sb-plus" type="button" class="sb-plus" title="Create or join a group">+</button>
@@ -96,7 +110,17 @@
     </aside>
 
     <div class="app">
-        <div class="chat-panel">
+        <div id="chat-panel" class="chat-panel">
+            <!-- Friends page: the people you have added (direct messages) -->
+            <aside id="friends-pane" class="friends-pane" hidden>
+                <button id="add-friend-btn" type="button" class="add-friend-btn">+ Add Friend</button>
+                <div id="friends-list" class="friends-list"></div>
+            </aside>
+            <div id="friends-empty" class="friends-empty" hidden>
+                <p class="fe-title">No friends yet</p>
+                <p>Press "Add Friend" and type someone's username to start a conversation.</p>
+            </div>
+
             <div id="group-view" hidden>
                 <div id="messages"></div>
                 <div id="notice"></div>
@@ -167,6 +191,7 @@
     <div class="welcome-card">
         <button id="es-join" type="button" class="wbtn">Join Group</button>
         <button id="es-create" type="button" class="wbtn">Create Group</button>
+        <button id="es-friends" type="button" class="wbtn">Friends</button>
     </div>
     <button id="es-logout" type="button" class="link welcome-logout">Log out</button>
 </div>
@@ -361,6 +386,17 @@
         <input id="jn-code" maxlength="12" placeholder="Invite code (ABCD-2345)" autocomplete="off">
         <p id="jn-msg" class="msg"></p>
         <button id="jn-save" type="button" class="big-btn">Join</button>
+    </div>
+</div>
+
+<!-- Add friend window -->
+<div id="friend-modal" class="overlay" hidden>
+    <div class="dialog">
+        <button id="fr-close" type="button" class="pf-x" aria-label="Close">X</button>
+        <h2>Add Friend</h2>
+        <input id="fr-name" maxlength="21" placeholder="Their username" autocomplete="off">
+        <p id="fr-msg" class="msg"></p>
+        <button id="fr-save" type="button" class="big-btn">Add</button>
     </div>
 </div>
 

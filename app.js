@@ -354,6 +354,17 @@ let notifUnsubs = {};          // gid -> stop listening for @mentions
 const quietDrop = new Set();   // groups we deleted ourselves (no "you were removed" alert)
 const migrating = new Set();   // old groups that are being given an invite code
 
+// Friends (direct messages)
+let dms = {};                  // dm id -> { id, users, other }   (other = your friend's uid)
+let stopDms = null;
+let dmsReady = false;          // true once the friends list has loaded
+let dmNotifUnsubs = {};        // dm id -> stop listening for new messages
+let friendsMode = false;       // true while the Friends page is open
+let pendingDm = null;          // friend to open as soon as it shows up in the list
+const unreadDms = new Set();   // friends who wrote while you weren't looking at the chat
+const myAdds = new Set();      // friends this tab added (no "added you" pop-up for those)
+const quietDm = new Set();     // friends we removed ourselves (no "removed you" pop-up)
+
 // Profile effects (the picture files sit next to index.html)
 const EFFECTS = {
     blackhole: { name: 'Blackhole Profile Effect', gif: 'pf-effect_1.gif', thumb: 'pf-effect_1-thumb.png' },
@@ -371,7 +382,14 @@ const groupIcon = (g) => g.icon || letterIcon(g.name, g.id);
 const prettyCode = (gid) => gid.slice(0, 4) + '-' + gid.slice(4);
 const sortedGroups = () => Object.values(groups).sort((a, b) => a.name.localeCompare(b.name));
 const isOwner = () => !!(me && activeGid && groups[activeGid] && groups[activeGid].ownerUid === me.uid);
-const groupRef = (gid) => db.collection('groups').doc(gid);
+// Direct messages ("Friends") are stored in dms/{id}. Wherever the app uses a group id for a
+// conversation it can use "dm_" + id instead, so messages, files, typing, reactions and so on
+// work the same way in both. (Real group ids are 8 capital letters/numbers, so they never clash.)
+const DM_PREFIX = 'dm_';
+const isDmKey = (key) => typeof key === 'string' && key.startsWith(DM_PREFIX);
+const dmRef = (did) => db.collection('dms').doc(did);
+const dmIdFor = (a, b) => [a, b].sort().join('_');
+const groupRef = (gid) => (isDmKey(gid) ? dmRef(gid.slice(DM_PREFIX.length)) : db.collection('groups').doc(gid));
 const inviteRef = (code) => db.collection('invites').doc(code);
 const messageRef = (mid) => groupRef(activeGid).collection('messages').doc(mid);
 
@@ -429,6 +447,7 @@ async function enterChat(fresh) {
     applySidebarState();
     listenUsers();
     listenMyGroups();
+    listenDms();
     startPresence();
 }
 
@@ -448,6 +467,8 @@ function listenUsers() {
             $('me-name').textContent = nameOf(me.uid, me.username);
         }
         renderMembers();
+        renderFriends();
+        if (isDmKey(activeGid)) updateGroupUi();
         refreshNames();
         refreshAvatars();
         if (!$('user-modal').hidden) renderUserProfile();
@@ -521,7 +542,7 @@ function startPresence() {
     clearInterval(tickTimer);
     beat();
     beatTimer = setInterval(beat, 60000);          // "I'm here" once a minute
-    tickTimer = setInterval(renderMembers, 30000); // refresh Online/Offline labels
+    tickTimer = setInterval(() => { renderMembers(); renderFriends(); }, 30000); // refresh Online/Offline labels
 }
 
 // ---------- Groups ----------
@@ -573,6 +594,7 @@ function dropGroup(gid, notify) {
 
 function ensureActive() {
     if (!indexReady) return;
+    if (friendsMode) return;                 // the Friends page is open on purpose
     if (activeGid && groups[activeGid]) return;
     const list = sortedGroups();
     if (list.length) {
@@ -592,6 +614,7 @@ function ensureActive() {
 function selectGroup(gid) {
     if (!groups[gid]) return;
     if (gid === activeGid && stopMessages) { renderGroups(); return; }
+    leaveFriends();
     activeGid = gid;
     clearReply();
     closeMentionMenu();
@@ -623,7 +646,8 @@ function stopGroupListeners() {
 // message box hint + "Manage Group" button (only for the person who made the group)
 function updateGroupUi() {
     const g = groups[activeGid];
-    $('text').placeholder = g ? 'Message ' + g.name : '';
+    const dm = isDmKey(activeGid) ? dms[activeGid.slice(DM_PREFIX.length)] : null;
+    $('text').placeholder = dm ? 'Message ' + nameOf(dm.other) : (g ? 'Message ' + g.name : '');
     $('sb-manage').hidden = !isOwner();
 }
 
@@ -696,9 +720,297 @@ $('mk-group').onclick = () => { $('sb-menu').hidden = true; openGroupModal(); };
 $('jn-group').onclick = () => { $('sb-menu').hidden = true; openJoinModal(); };
 $('sb-manage').onclick = openManage;
 
+// ---------- Friends (direct messages) ----------
+// A friend conversation is one document in "dms" (its id is the two user IDs joined with "_"),
+// with its own messages / chunks / typing sub-collections. Adding a friend makes that document,
+// so the person shows up in both of your Friends lists straight away.
+const sortedDms = () => Object.values(dms).sort((a, b) => nameOf(a.other).localeCompare(nameOf(b.other)));
+
+function listenDms() {
+    if (stopDms) stopDms();
+    dmsReady = false;
+    dms = {};
+    stopDms = db.collection('dms').where('users', 'array-contains', me.uid)
+        .onSnapshot((snap) => {
+            if (!me) return;
+            snap.docChanges().forEach((ch) => {
+                const did = ch.doc.id;
+                if (ch.type === 'removed') { dropDm(did); return; }
+                const users = ch.doc.data().users || [];
+                dms[did] = { id: did, users, other: users.find((u) => u !== me.uid) };
+                if (ch.type === 'added') {
+                    watchDmMessages(did);
+                    if (dmsReady && !myAdds.has(did)) {
+                        showToast(nameOf(dms[did].other) + ' added you as a friend.', () => selectDm(did));
+                    }
+                }
+            });
+            dmsReady = true;
+            renderFriends();
+            if (pendingDm && dms[pendingDm]) {
+                const did = pendingDm;
+                pendingDm = null;
+                selectDm(did);
+            } else if (friendsMode && !activeGid && sortedDms().length) {
+                selectDm(pickFriend());
+            }
+        }, (err) => console.error('Friends list failed:', err));
+}
+
+// the conversation to open first: the one you had open last time, otherwise the first in the list
+function pickFriend() {
+    const saved = lsGet('lastDm');
+    if (saved && dms[saved]) return saved;
+    const first = sortedDms()[0];
+    return first ? first.id : null;
+}
+
+function dropDm(did) {
+    const dm = dms[did];
+    if (dmNotifUnsubs[did]) { dmNotifUnsubs[did](); delete dmNotifUnsubs[did]; }
+    delete dms[did];
+    unreadDms.delete(did);
+    const quiet = quietDm.delete(did);
+    if (activeGid === DM_PREFIX + did) { activeGid = null; stopGroupListeners(); }
+    if (dm && !quiet) showToast(nameOf(dm.other) + ' removed you from their friends.');
+    renderFriends();
+    if (friendsMode && !activeGid) {
+        const next = pickFriend();
+        if (next) selectDm(next); else showFriendsEmpty();
+    }
+}
+
+// opens the Friends page (the pane with your friends on the left)
+function showFriendsUi() {
+    if (!friendsMode) {
+        // the friends list is at the left edge, so the groups menu must not stay open on top of it
+        $('chat-screen').classList.remove('sb-open');
+        $('sb-menu').hidden = true;
+    }
+    friendsMode = true;
+    $('chat-panel').classList.add('friends');
+    $('friends-pane').hidden = false;
+    $('sb-friends').classList.add('active');
+    $('welcome-screen').hidden = true;
+}
+
+// back to the normal group page
+function leaveFriends() {
+    if (!friendsMode) return;
+    friendsMode = false;
+    $('chat-panel').classList.remove('friends');
+    $('friends-pane').hidden = true;
+    $('friends-empty').hidden = true;
+    $('sb-friends').classList.remove('active');
+}
+
+function showFriendsEmpty() {
+    showFriendsUi();
+    activeGid = null;
+    stopGroupListeners();
+    $('group-view').hidden = true;
+    $('friends-empty').hidden = false;
+    renderGroups();
+    renderFriends();
+}
+
+function openFriends() {
+    if (!me) return;
+    const target = pickFriend();
+    if (target) selectDm(target); else showFriendsEmpty();
+    if (window.innerWidth < 800) setSidebar(false);
+}
+
+function selectDm(did) {
+    const dm = dms[did];
+    if (!dm || !me) return;
+    const key = DM_PREFIX + did;
+    showFriendsUi();
+    unreadDms.delete(did);
+    if (key === activeGid && stopMessages) { renderFriends(); return; }
+    activeGid = key;
+    lsSet('lastDm', did);
+    clearReply();
+    closeMentionMenu();
+    $('notice').textContent = '';
+    $('friends-empty').hidden = true;
+    $('group-view').hidden = false;
+    renderGroups();                 // no group is highlighted while the Friends page is open
+    renderFriends();
+    updateGroupUi();
+    listenMessages(key);
+    // a friend conversation has just the two of you in it
+    if (stopMembers) { stopMembers(); stopMembers = null; }
+    membersOfActive = new Set([me.uid, dm.other]);
+    renderMembers();
+    clearTyping();
+    listenTyping(key);
+    if (window.innerWidth < 800) setSidebar(false);
+}
+
+function renderFriends() {
+    if (!me) return;
+    const box = $('friends-list');
+    box.innerHTML = '';
+    sortedDms().forEach((dm) => {
+        const u = usersById[dm.other] || {};
+        const online = !!u.lastSeen && isOnline(u);
+
+        const row = document.createElement('div');
+        row.className = 'friend-item'
+            + (activeGid === DM_PREFIX + dm.id ? ' active' : '')
+            + (unreadDms.has(dm.id) ? ' unread' : '');
+        row.title = 'Message ' + nameOf(dm.other);
+        row.onclick = () => selectDm(dm.id);
+
+        const img = document.createElement('img');
+        img.className = 'avatar';
+        img.dataset.uid = dm.other;
+        img.alt = '';
+        img.src = avatarOf(dm.other);
+
+        const info = document.createElement('div');
+        info.className = 'friend-info';
+        const name = document.createElement('div');
+        name.className = 'm-name';
+        name.dataset.nameUid = dm.other;
+        name.textContent = nameOf(dm.other);
+        const status = document.createElement('div');
+        status.className = 'm-status' + (online ? ' on' : '');
+        status.textContent = online ? 'Online' : 'Offline';
+        info.append(name, status);
+
+        const dot = document.createElement('i');
+        dot.className = 'unread-dot';
+
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'friend-x';
+        x.title = 'Remove friend';
+        x.textContent = '×';
+        x.onclick = (e) => { e.stopPropagation(); removeFriend(dm.id); };
+
+        row.append(img, info, dot, x);
+        box.append(row);
+    });
+    $('sb-friends-dot').hidden = unreadDms.size === 0;
+}
+
+// Every friend conversation is watched for new messages, so you get the pop-up + sound
+// (this works while the site is open in a tab, like @mentions in groups)
+function watchDmMessages(did) {
+    if (dmNotifUnsubs[did]) return;
+    let ready = false;
+    dmNotifUnsubs[did] = dmRef(did).collection('messages')
+        .orderBy('createdAt').limitToLast(1)
+        .onSnapshot((snap) => {
+            if (!ready) { ready = true; return; }          // first result = old message, ignore
+            snap.docChanges().forEach((ch) => {
+                if (ch.type !== 'added') return;
+                const m = ch.doc.data({ serverTimestamps: 'estimate' });
+                if (!m.createdAt || Date.now() - m.createdAt.toMillis() > 60000) return;
+                if (!me || m.uid === me.uid) return;
+                notifyDm(did, m);
+            });
+        }, () => { delete dmNotifUnsubs[did]; });
+}
+
+function notifyDm(did, m) {
+    const key = DM_PREFIX + did;
+    const looking = friendsMode && activeGid === key && document.visibilityState === 'visible';
+    if (looking) return;
+    if (activeGid !== key) { unreadDms.add(did); renderFriends(); }
+    playMentionSound();
+    const title = nameOf(m.uid, m.username) + ' sent you a message';
+    if (document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+            const n = new Notification(title, { body: (m.text || (m.file ? '[file]' : '[image]')).slice(0, 140), tag: 'acecord-' + key });
+            n.onclick = () => { window.focus(); selectDm(did); n.close(); };
+        } catch (_) { /* some phones don't allow this */ }
+    } else {
+        showToast(title, () => selectDm(did));
+    }
+}
+
+// Removing a friend deletes the whole conversation for both of you.
+// Every step can safely be repeated if something fails half-way.
+async function removeFriend(did) {
+    const dm = dms[did];
+    if (!dm) return;
+    if (!confirm(`Remove ${nameOf(dm.other)} from your friends? This also deletes your conversation, for both of you.`)) return;
+    quietDm.add(did);
+    const ref = dmRef(did);
+    try {
+        for (;;) {
+            const snap = await ref.collection('messages').limit(20).get();
+            if (snap.empty) break;
+            await Promise.all(snap.docs.map((d) => d.ref.delete()));
+        }
+        for (;;) {
+            const snap = await ref.collection('chunks').limit(5).get();
+            if (snap.empty) break;
+            await Promise.all(snap.docs.map((d) => d.ref.delete()));
+        }
+        await ref.delete();
+    } catch (err) {
+        quietDm.delete(did);
+        alert(err.code === 'permission-denied'
+            ? 'Could not remove. Make sure the new rules are published in Firebase.'
+            : 'Could not finish removing: ' + err.message + ' (you can press the x again)');
+    }
+}
+
+// ---------- Add friend window ----------
+function openFriendModal() {
+    $('fr-name').value = '';
+    $('fr-msg').textContent = '';
+    $('fr-msg').classList.remove('ok');
+    $('friend-modal').hidden = false;
+    $('fr-name').focus();
+}
+$('sb-friends').onclick = openFriends;
+$('add-friend-btn').onclick = openFriendModal;
+$('fr-close').onclick = () => { $('friend-modal').hidden = true; };
+$('friend-modal').onclick = (e) => { if (e.target === $('friend-modal')) $('friend-modal').hidden = true; };
+$('fr-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('fr-save').click(); } };
+
+$('fr-save').onclick = async () => {
+    const msg = $('fr-msg');
+    msg.classList.remove('ok');
+    msg.textContent = '';
+    const name = $('fr-name').value.trim().replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(name)) { msg.textContent = 'Usernames are 3-20 characters: letters, numbers and _ only.'; return; }
+    if (name === me.username) { msg.textContent = "You can't add yourself."; return; }
+
+    // everybody's profile is already loaded, so the username is looked up right here
+    const found = Object.entries(usersById).find(([, u]) => u.username === name);
+    if (!found) { msg.textContent = `There is no user called @${name}.`; return; }
+    const uid = found[0];
+    const did = dmIdFor(me.uid, uid);
+    if (dms[did]) { $('friend-modal').hidden = true; selectDm(did); return; }     // already friends
+
+    $('fr-save').disabled = true;
+    myAdds.add(did);
+    pendingDm = did;                    // open the conversation as soon as it appears in the list
+    try {
+        await dmRef(did).set({ users: [me.uid, uid].sort(), createdAt: serverTime() });
+        $('friend-modal').hidden = true;
+        if (dms[did]) { pendingDm = null; selectDm(did); }
+    } catch (err) {
+        myAdds.delete(did);
+        pendingDm = null;
+        msg.textContent = err.code === 'permission-denied'
+            ? 'Not allowed. Make sure the new rules are published in Firebase.'
+            : err.message;
+    } finally {
+        $('fr-save').disabled = false;
+    }
+};
+
 // ---------- Welcome page buttons ----------
 $('es-create').onclick = openGroupModal;
 $('es-join').onclick = openJoinModal;
+$('es-friends').onclick = openFriends;
 $('es-logout').onclick = doLogout;
 
 // ---------- Create group window ----------
@@ -2431,6 +2743,7 @@ document.addEventListener('keydown', (e) => {
     else if (!$('manage-modal').hidden) closeManage();
     else if (!$('group-modal').hidden) $('group-modal').hidden = true;
     else if (!$('join-modal').hidden) $('join-modal').hidden = true;
+    else if (!$('friend-modal').hidden) $('friend-modal').hidden = true;
     else if (replyingTo) clearReply();
 });
 
@@ -2655,6 +2968,7 @@ async function runCommand(text) {
     const parts = text.slice(1).trim().split(/\s+/);
     const cmd = (parts.shift() || '').toLowerCase();
 
+    if (isDmKey(activeGid)) { notice('Commands only work in groups.'); return; }
     if (cmd === 'leave') { await leaveGroup(); return; }
 
     if (cmd !== 'kick') {
@@ -2794,10 +3108,15 @@ async function doLogout() {
     $('manage-modal').hidden = true;
     $('group-modal').hidden = true;
     $('join-modal').hidden = true;
+    $('friend-modal').hidden = true;
     closeEditors();
     clearTyping();
     stopTypingListener();
     if (stopMyGroups) stopMyGroups();
+    if (stopDms) stopDms();
+    Object.values(dmNotifUnsubs).forEach((stop) => stop());
+    dmNotifUnsubs = {};
+    stopDms = null;
     Object.values(groupUnsubs).forEach((stop) => stop());
     Object.values(notifUnsubs).forEach((stop) => stop());
     notifUnsubs = {};
@@ -2813,6 +3132,14 @@ async function doLogout() {
     me = null;
     usersById = {};
     groups = {};
+    dms = {};
+    dmsReady = false;
+    pendingDm = null;
+    unreadDms.clear();
+    myAdds.clear();
+    quietDm.clear();
+    leaveFriends();
+    $('friends-list').innerHTML = '';
     indexIds = new Set();
     indexReady = false;
     activeGid = null;
